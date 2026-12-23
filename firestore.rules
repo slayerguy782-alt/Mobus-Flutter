@@ -1,0 +1,782 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Primitive Helpers (Zero DB Reads First)
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptNum(data, field) {
+      return !(field in data) || data[field] == null || (data[field] is number);
+    }
+
+    // =========================================================================
+    // Trusted Identity & RBAC Helpers
+    // =========================================================================
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function myProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function myRole() {
+      return hasUserDoc() ? myProfile().primaryRole : 'none';
+    }
+
+    function isActiveUser() {
+      return isAdmin() || (hasUserDoc() && myProfile().active == true);
+    }
+
+    function isStaff() {
+      return isAdmin() || (
+        isSignedIn() && isActiveUser() && myRole() in [
+          'mobuss_super_admin',
+          'operations_manager',
+          'fleet_manager',
+          'school_account_manager',
+          'finance_officer',
+          'safety_support_agent'
+        ]
+      );
+    }
+
+    function isSchoolAdminOf(schoolId) {
+      return isSignedIn() && isActiveUser() &&
+        myRole() == 'school_admin' &&
+        schoolId != null &&
+        myProfile().schoolId == schoolId;
+    }
+
+    function isDriverOf(driverId) {
+      return isSignedIn() && isActiveUser() &&
+        myRole() == 'driver' &&
+        driverId != null &&
+        myProfile().driverId == driverId;
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (called on create & update, no diff() here)
+    // =========================================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'primaryRole', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'fullName', 'phone', 'primaryRole', 'active',
+          'numericId', 'schoolId', 'driverId', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isStr(data.email, 3, 160)
+        && isStr(data.fullName, 1, 120)
+        && isOptStr(data, 'phone', 40)
+        && data.primaryRole in [
+          'mobuss_super_admin', 'operations_manager', 'fleet_manager',
+          'school_account_manager', 'finance_officer', 'safety_support_agent',
+          'school_admin', 'driver', 'vehicle_owner', 'parent_guardian'
+        ]
+        && data.active is bool
+        && isOptNum(data, 'numericId')
+        && isOptNum(data, 'schoolId')
+        && isOptNum(data, 'driverId')
+        && isOptNum(data, 'ownerId')
+        && isStr(data.createdAt, 10, 64)
+        && isStr(data.updatedAt, 10, 64);
+    }
+
+    function isValidAdminMarker(data, userId) {
+      return data.keys().hasAll(['uid', 'role', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'role', 'grantedAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isStr(data.role, 2, 64)
+        && isStr(data.grantedAt, 10, 64);
+    }
+
+    function isValidSchool(data) {
+      return data.keys().hasAll(['id', 'name', 'municipality', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'municipality', 'province', 'nif', 'address',
+          'contactName', 'contactPhone', 'contactEmail', 'operatingCalendar', 'status', 'createdAt'
+        ])
+        && data.id is number
+        && isStr(data.name, 2, 160)
+        && isStr(data.municipality, 2, 100)
+        && isOptStr(data, 'province', 80)
+        && isOptStr(data, 'nif', 40)
+        && isOptStr(data, 'address', 200)
+        && isOptStr(data, 'contactName', 120)
+        && isOptStr(data, 'contactPhone', 40)
+        && isOptStr(data, 'contactEmail', 160)
+        && isOptStr(data, 'operatingCalendar', 120)
+        && data.status in ['active', 'onboarding', 'suspended']
+        && isStr(data.createdAt, 10, 64);
+    }
+
+    function isValidContractRequest(data) {
+      return data.keys().hasAll([
+          'id', 'referenceCode', 'schoolName', 'municipality',
+          'busesRequested', 'studentsEstimate', 'contactName', 'contactPhone', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'referenceCode', 'schoolName', 'municipality', 'shiftRegime',
+          'busesRequested', 'studentsEstimate', 'estimatedMonthlyAoa', 'payerPreference',
+          'contactName', 'contactPhone', 'contactEmail', 'notes', 'status',
+          'reviewedByUid', 'convertedContractId', 'createdAt'
+        ])
+        && data.id is number
+        && isStr(data.referenceCode, 3, 40)
+        && data.referenceCode.matches('^[A-Z0-9_\\-]+$')
+        && isStr(data.schoolName, 2, 160)
+        && isStr(data.municipality, 2, 100)
+        && isOptStr(data, 'shiftRegime', 20)
+        && data.busesRequested is number && data.busesRequested >= 1 && data.busesRequested <= 500
+        && data.studentsEstimate is number && data.studentsEstimate >= 1 && data.studentsEstimate <= 20000
+        && isOptNum(data, 'estimatedMonthlyAoa')
+        && isOptStr(data, 'payerPreference', 30)
+        && isStr(data.contactName, 2, 120)
+        && isStr(data.contactPhone, 6, 40)
+        && isOptStr(data, 'contactEmail', 160)
+        && isOptStr(data, 'notes', 1000)
+        && data.status in ['request_received', 'under_review', 'proposal_sent', 'accepted', 'rejected']
+        && isOptStr(data, 'reviewedByUid', 128)
+        && isOptNum(data, 'convertedContractId')
+        && isStr(data.createdAt, 10, 64);
+    }
+
+    function isValidContract(data) {
+      return data.keys().hasAll(['id', 'contractNumber', 'schoolId', 'payerModel', 'pinPolicy', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'contractNumber', 'schoolId', 'schoolName', 'payerModel', 'pinPolicy',
+          'busesAllocated', 'studentsCovered', 'monthlyValueAoa', 'shiftRegime',
+          'serviceModel', 'status', 'startDate', 'endDate', 'notes', 'createdAt'
+        ])
+        && data.id is number
+        && isStr(data.contractNumber, 3, 60)
+        && data.schoolId is number
+        && isOptStr(data, 'schoolName', 160)
+        && data.payerModel in ['school', 'parent', 'mixed']
+        && data.pinPolicy in ['boarding', 'dropoff', 'both']
+        && isOptNum(data, 'busesAllocated')
+        && isOptNum(data, 'studentsCovered')
+        && isOptNum(data, 'monthlyValueAoa')
+        && isOptStr(data, 'shiftRegime', 20)
+        && isOptStr(data, 'serviceModel', 30)
+        && data.status in ['request_received', 'under_review', 'proposal_sent', 'accepted', 'active', 'suspended', 'expired', 'rejected']
+        && isOptStr(data, 'startDate', 20)
+        && isOptStr(data, 'endDate', 20)
+        && isOptStr(data, 'notes', 1000)
+        && isStr(data.createdAt, 10, 64);
+    }
+
+    function isValidVehicleOwner(data) {
+      return data.keys().hasAll(['id', 'fullName', 'ownerType', 'verificationStatus'])
+        && data.keys().hasOnly([
+          'id', 'fullName', 'ownerType', 'nif', 'phone', 'email',
+          'settlementModel', 'monthlySettlementAoa', 'verificationStatus', 'createdAt'
+        ])
+        && data.id is number
+        && isStr(data.fullName, 2, 140)
+        && data.ownerType in ['mobuss', 'independent']
+        && isOptStr(data, 'nif', 40)
+        && isOptStr(data, 'phone', 40)
+        && isOptStr(data, 'email', 160)
+        && isOptStr(data, 'settlementModel', 30)
+        && isOptNum(data, 'monthlySettlementAoa')
+        && data.verificationStatus in ['pending', 'verified', 'suspended']
+        && isOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidDriver(data) {
+      return data.keys().hasAll(['id', 'fullName', 'phone', 'verificationStatus', 'availabilityStatus'])
+        && data.keys().hasOnly([
+          'id', 'fullName', 'phone', 'licenceCategory', 'licenceNumber', 'licenceExpiry',
+          'employerType', 'employerSchoolId', 'engagementType', 'verificationStatus',
+          'availabilityStatus', 'ratingAvg', 'tripsCompleted', 'monthlyCompensationAoa',
+          'lastCheckInTime', 'email', 'loginActive', 'createdAt'
+        ])
+        && data.id is number
+        && isStr(data.fullName, 2, 140)
+        && isStr(data.phone, 4, 40)
+        && isOptStr(data, 'licenceCategory', 80)
+        && isOptStr(data, 'licenceNumber', 60)
+        && isOptStr(data, 'licenceExpiry', 20)
+        && isOptStr(data, 'employerType', 20)
+        && isOptNum(data, 'employerSchoolId')
+        && isOptStr(data, 'engagementType', 30)
+        && data.verificationStatus in ['pending', 'verified', 'suspended']
+        && data.availabilityStatus in ['in_service', 'available', 'off_duty']
+        && isOptStr(data, 'ratingAvg', 16)
+        && isOptNum(data, 'tripsCompleted')
+        && isOptNum(data, 'monthlyCompensationAoa')
+        && isOptStr(data, 'lastCheckInTime', 40)
+        && isOptStr(data, 'email', 160)
+        && (!('loginActive' in data) || data.loginActive is bool)
+        && isOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidVehicle(data) {
+      return data.keys().hasAll(['id', 'fleetNumber', 'plate', 'status', 'capacity'])
+        && data.keys().hasOnly([
+          'id', 'fleetNumber', 'plate', 'ownershipType', 'ownerId', 'assignedDriverId',
+          'assignedSchoolId', 'routeCode', 'routeName', 'capacity', 'status', 'fuelPercent',
+          'dnvtExpiry', 'dnvtStatus', 'insuranceProvider', 'insuranceStatus',
+          'verificationStatus', 'createdAt'
+        ])
+        && data.id is number
+        && data.fleetNumber is number
+        && isStr(data.plate, 3, 24)
+        && isOptStr(data, 'ownershipType', 30)
+        && isOptNum(data, 'ownerId')
+        && isOptNum(data, 'assignedDriverId')
+        && isOptNum(data, 'assignedSchoolId')
+        && isOptStr(data, 'routeCode', 32)
+        && isOptStr(data, 'routeName', 120)
+        && data.capacity is number && data.capacity >= 1 && data.capacity <= 120
+        && data.status in ['available', 'assigned', 'on_trip', 'reserve', 'maintenance', 'out_of_service', 'suspended']
+        && isOptNum(data, 'fuelPercent')
+        && isOptStr(data, 'dnvtExpiry', 20)
+        && isOptStr(data, 'dnvtStatus', 24)
+        && isOptStr(data, 'insuranceProvider', 120)
+        && isOptStr(data, 'insuranceStatus', 24)
+        && isOptStr(data, 'verificationStatus', 24)
+        && isOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['id', 'fullName', 'schoolId', 'routeCode', 'stopName', 'enrollmentStatus', 'currentJourneyState'])
+        && data.keys().hasOnly([
+          'id', 'fullName', 'schoolId', 'schoolName', 'contractId', 'routeCode', 'stopName',
+          'stopIndex', 'shift', 'enrollmentStatus', 'currentJourneyState', 'pinPolicy',
+          'guardianUid', 'guardianName', 'guardianPhone', 'guardianEmail',
+          'handoverPin', 'handoverPinStatus', 'handoverPinMasked', 'handoverPinRotatedAt',
+          'absentDate', 'createdAt'
+        ])
+        && data.id is number
+        && isStr(data.fullName, 2, 140)
+        && data.schoolId is number
+        && isOptStr(data, 'schoolName', 160)
+        && isOptNum(data, 'contractId')
+        && isStr(data.routeCode, 2, 32)
+        && isStr(data.stopName, 2, 140)
+        && isOptNum(data, 'stopIndex')
+        && isOptStr(data, 'shift', 20)
+        && data.enrollmentStatus in ['active', 'pending_approval', 'suspended']
+        && data.currentJourneyState in [
+          'expected', 'present', 'absent', 'boarded', 'in_transit',
+          'at_destination', 'handover_pending', 'handed_over', 'verification_failed'
+        ]
+        && isOptStr(data, 'pinPolicy', 20)
+        && isOptStr(data, 'guardianUid', 128)
+        && isOptStr(data, 'guardianName', 140)
+        && isOptStr(data, 'guardianPhone', 40)
+        && isOptStr(data, 'guardianEmail', 160)
+        && isOptStr(data, 'handoverPin', 8)
+        && isOptStr(data, 'handoverPinStatus', 24)
+        && isOptStr(data, 'handoverPinMasked', 16)
+        && isOptStr(data, 'handoverPinRotatedAt', 64)
+        && isOptStr(data, 'absentDate', 20)
+        && isOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidRoute(data) {
+      return data.keys().hasAll(['id', 'code', 'name', 'active'])
+        && data.keys().hasOnly([
+          'id', 'code', 'name', 'corridor', 'schoolId', 'schoolName',
+          'active', 'pathCoordinates', 'stops', 'createdAt', 'updatedAt'
+        ])
+        && data.id is number
+        && isStr(data.code, 2, 32)
+        && isStr(data.name, 2, 140)
+        && isOptStr(data, 'corridor', 200)
+        && isOptNum(data, 'schoolId')
+        && isOptStr(data, 'schoolName', 160)
+        && data.active is bool
+        && (!('pathCoordinates' in data) || (data.pathCoordinates is list && data.pathCoordinates.size() <= 200))
+        && (!('stops' in data) || (data.stops is list && data.stops.size() <= 50))
+        && isOptStr(data, 'createdAt', 64)
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidTrip(data) {
+      return data.keys().hasAll(['id', 'tripCode', 'routeCode', 'state', 'gpsStatus'])
+        && data.keys().hasOnly([
+          'id', 'tripCode', 'routeCode', 'routeName', 'legType', 'serviceDate',
+          'schoolId', 'vehicleId', 'driverId', 'state', 'lastLat', 'lastLng',
+          'lastLocationAt', 'gpsStatus', 'emptyBusSweepVerified', 'emptyBusSweepAt',
+          'delayReason', 'delayNote', 'delayReportedAt', 'progressT', 'createdAt', 'updatedAt'
+        ])
+        && data.id is number
+        && isStr(data.tripCode, 2, 64)
+        && isStr(data.routeCode, 2, 32)
+        && isOptStr(data, 'routeName', 140)
+        && isOptStr(data, 'legType', 20)
+        && isOptStr(data, 'serviceDate', 20)
+        && isOptNum(data, 'schoolId')
+        && isOptNum(data, 'vehicleId')
+        && isOptNum(data, 'driverId')
+        && data.state in [
+          'scheduled', 'driver_checked_in', 'in_progress', 'at_stop', 'boarding',
+          'at_school', 'return_in_progress', 'handover_pending', 'completed',
+          'delayed', 'cancelled', 'incident'
+        ]
+        && isOptStr(data, 'lastLat', 32)
+        && isOptStr(data, 'lastLng', 32)
+        && isOptStr(data, 'lastLocationAt', 64)
+        && data.gpsStatus in ['live', 'stale', 'unavailable']
+        && (!('emptyBusSweepVerified' in data) || data.emptyBusSweepVerified is bool)
+        && isOptStr(data, 'emptyBusSweepAt', 64)
+        && isOptStr(data, 'delayReason', 80)
+        && isOptStr(data, 'delayNote', 400)
+        && isOptStr(data, 'delayReportedAt', 64)
+        && isOptNum(data, 'progressT')
+        && isOptStr(data, 'createdAt', 64)
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidAttendanceEvent(data) {
+      return data.keys().hasAll(['id', 'eventId', 'studentId', 'eventType', 'occurredAt'])
+        && data.keys().hasOnly([
+          'id', 'eventId', 'tripId', 'studentId', 'actorUid', 'eventType',
+          'pinPhase', 'verificationResult', 'occurredAt', 'receivedAt',
+          'offlineSequence', 'latitude', 'longitude', 'notes'
+        ])
+        && data.id is number
+        && isStr(data.eventId, 2, 100)
+        && isOptNum(data, 'tripId')
+        && data.studentId is number
+        && isOptStr(data, 'actorUid', 128)
+        && isStr(data.eventType, 2, 40)
+        && isOptStr(data, 'pinPhase', 24)
+        && isOptStr(data, 'verificationResult', 30)
+        && isStr(data.occurredAt, 10, 64)
+        && isOptStr(data, 'receivedAt', 64)
+        && isOptNum(data, 'offlineSequence')
+        && isOptStr(data, 'latitude', 32)
+        && isOptStr(data, 'longitude', 32)
+        && isOptStr(data, 'notes', 400);
+    }
+
+    function isValidIncident(data) {
+      return data.keys().hasAll(['id', 'category', 'severity', 'description', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'tripId', 'schoolId', 'busNumber', 'routeCode', 'category', 'severity',
+          'description', 'reporterName', 'reporterRole', 'reporterUid', 'driverId',
+          'driverName', 'reason', 'notes', 'latitude', 'longitude', 'status',
+          'assignedToName', 'acknowledgedAt', 'resolutionNotes', 'createdAt', 'updatedAt'
+        ])
+        && data.id is number
+        && isOptNum(data, 'tripId')
+        && isOptNum(data, 'schoolId')
+        && isOptNum(data, 'busNumber')
+        && isOptStr(data, 'routeCode', 32)
+        && isStr(data.category, 2, 40)
+        && data.severity in ['low', 'medium', 'high', 'critical']
+        && isStr(data.description, 2, 1000)
+        && isOptStr(data, 'reporterName', 120)
+        && isOptStr(data, 'reporterRole', 40)
+        && isOptStr(data, 'reporterUid', 128)
+        && isOptNum(data, 'driverId')
+        && isOptStr(data, 'driverName', 120)
+        && isOptStr(data, 'reason', 120)
+        && isOptStr(data, 'notes', 500)
+        && isOptNum(data, 'latitude')
+        && isOptNum(data, 'longitude')
+        && data.status in ['new', 'acknowledged', 'assigned', 'in_progress', 'resolved', 'closed']
+        && isOptStr(data, 'assignedToName', 120)
+        && isOptStr(data, 'acknowledgedAt', 64)
+        && isOptStr(data, 'resolutionNotes', 600)
+        && isStr(data.createdAt, 10, 64)
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll(['id', 'invoiceNumber', 'amountAoa', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'invoiceNumber', 'schoolId', 'guardianId', 'guardianUid', 'studentId',
+          'studentName', 'guardianName', 'payerType', 'phone', 'description', 'amountAoa',
+          'ivaPercent', 'paymentMethod', 'paymentEntity', 'paymentReferencePin', 'status',
+          'providerReference', 'fiscalStatus', 'dueDate', 'createdAt', 'confirmedAt'
+        ])
+        && data.id is number
+        && isStr(data.invoiceNumber, 3, 60)
+        && isOptNum(data, 'schoolId')
+        && isOptNum(data, 'guardianId')
+        && isOptStr(data, 'guardianUid', 128)
+        && isOptNum(data, 'studentId')
+        && isOptStr(data, 'studentName', 140)
+        && isOptStr(data, 'guardianName', 140)
+        && isOptStr(data, 'payerType', 20)
+        && isOptStr(data, 'phone', 40)
+        && isOptStr(data, 'description', 300)
+        && data.amountAoa is number && data.amountAoa >= 0 && data.amountAoa <= 100000000
+        && isOptNum(data, 'ivaPercent')
+        && isOptStr(data, 'paymentMethod', 60)
+        && isOptStr(data, 'paymentEntity', 20)
+        && isOptStr(data, 'paymentReferencePin', 32)
+        && data.status in ['draft', 'initiated', 'pending_provider', 'confirmed', 'failed', 'refunded']
+        && isOptStr(data, 'providerReference', 80)
+        && isOptStr(data, 'fiscalStatus', 40)
+        && isOptStr(data, 'dueDate', 64)
+        && isStr(data.createdAt, 10, 64)
+        && isOptStr(data, 'confirmedAt', 64);
+    }
+
+    function isValidTransportRequest(data) {
+      return data.keys().hasAll(['id', 'schoolId', 'requestedByUid', 'requestType', 'title', 'details', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'schoolId', 'schoolName', 'requestedByUid', 'requestedByName',
+          'requestType', 'title', 'details', 'status', 'reviewedByUid', 'reviewNotes', 'createdAt'
+        ])
+        && data.id is number
+        && data.schoolId is number
+        && isOptStr(data, 'schoolName', 160)
+        && isStr(data.requestedByUid, 1, 128)
+        && isOptStr(data, 'requestedByName', 120)
+        && isStr(data.requestType, 2, 40)
+        && isStr(data.title, 2, 180)
+        && isStr(data.details, 2, 1000)
+        && data.status in ['pending', 'under_review', 'approved', 'rejected']
+        && isOptStr(data, 'reviewedByUid', 128)
+        && isOptStr(data, 'reviewNotes', 500)
+        && isStr(data.createdAt, 10, 64);
+    }
+
+    function isValidRouteSchedule(data) {
+      return data.keys().hasAll(['id', 'schoolId', 'routeCode', 'shiftType', 'departureTime', 'arrivalTime', 'active'])
+        && data.keys().hasOnly([
+          'id', 'schoolId', 'vehicleId', 'driverId', 'routeCode', 'routeName',
+          'daysOfWeek', 'shiftType', 'departureTime', 'arrivalTime', 'active',
+          'notes', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.id is number
+        && data.schoolId is number
+        && isOptNum(data, 'vehicleId')
+        && isOptNum(data, 'driverId')
+        && isStr(data.routeCode, 2, 32)
+        && isOptStr(data, 'routeName', 140)
+        && isOptStr(data, 'daysOfWeek', 64)
+        && data.shiftType in ['morning', 'afternoon']
+        && isStr(data.departureTime, 4, 10)
+        && isStr(data.arrivalTime, 4, 10)
+        && data.active is bool
+        && isOptStr(data, 'notes', 500)
+        && isOptStr(data, 'createdByUid', 128)
+        && isOptStr(data, 'createdAt', 64)
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidPricingConfig(data) {
+      return data.keys().hasAll(['studentMonthlyFeeAoa', 'driverMonthlyFeeAoa', 'ivaPercent', 'companyName'])
+        && data.keys().hasOnly([
+          'studentMonthlyFeeAoa', 'driverMonthlyFeeAoa', 'schoolBusSingleShiftAoa',
+          'schoolBusDoubleShiftAoa', 'ivaPercent', 'companyName', 'companyNif',
+          'companyAddress', 'multicaixaEntityCode', 'fiscalIntegrationStatus',
+          'updatedByUid', 'updatedAt'
+        ])
+        && data.studentMonthlyFeeAoa is number && data.studentMonthlyFeeAoa >= 0
+        && data.driverMonthlyFeeAoa is number && data.driverMonthlyFeeAoa >= 0
+        && isOptNum(data, 'schoolBusSingleShiftAoa')
+        && isOptNum(data, 'schoolBusDoubleShiftAoa')
+        && data.ivaPercent is number && data.ivaPercent >= 0 && data.ivaPercent <= 50
+        && isStr(data.companyName, 2, 160)
+        && isOptStr(data, 'companyNif', 40)
+        && isOptStr(data, 'companyAddress', 200)
+        && isOptStr(data, 'multicaixaEntityCode', 20)
+        && isOptStr(data, 'fiscalIntegrationStatus', 80)
+        && isOptStr(data, 'updatedByUid', 128)
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'userUid', 'type', 'title', 'body', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'userUid', 'type', 'title', 'body', 'tripId', 'studentId',
+          'deliveryStatus', 'readAt', 'createdAt'
+        ])
+        && data.id is number
+        && isStr(data.userUid, 1, 128)
+        && isStr(data.type, 2, 40)
+        && isStr(data.title, 1, 160)
+        && isStr(data.body, 1, 600)
+        && isOptNum(data, 'tripId')
+        && isOptNum(data, 'studentId')
+        && isOptStr(data, 'deliveryStatus', 32)
+        && isOptStr(data, 'readAt', 64)
+        && isStr(data.createdAt, 10, 64);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorRole', 'action', 'targetEntity', 'summary', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'actorUid', 'actorEmail', 'actorRole', 'action',
+          'targetEntity', 'targetId', 'summary', 'createdAt'
+        ])
+        && data.id is number
+        && isStr(data.actorUid, 1, 128)
+        && isOptStr(data, 'actorEmail', 160)
+        && isStr(data.actorRole, 2, 64)
+        && isStr(data.action, 2, 100)
+        && isStr(data.targetEntity, 2, 80)
+        && isOptStr(data, 'targetId', 100)
+        && isStr(data.summary, 1, 500)
+        && isStr(data.createdAt, 10, 64);
+    }
+
+    // =========================================================================
+    // Collection Match Rules
+    // =========================================================================
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isSignedIn() && (request.auth.uid == userId || isStaff()));
+      allow list: if isStaff() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(userId) && isValidUserProfile(incoming(), userId) && (
+        isAdmin() || (
+          isSignedIn() &&
+          request.auth.uid == userId &&
+          incoming().primaryRole == 'parent_guardian' &&
+          incoming().active == true &&
+          (!('schoolId' in incoming()) || incoming().schoolId == null) &&
+          (!('driverId' in incoming()) || incoming().driverId == null) &&
+          (!('ownerId' in incoming()) || incoming().ownerId == null)
+        )
+      );
+      allow update: if isValidId(userId) && isValidUserProfile(incoming(), userId) && (
+        isAdmin() || (
+          isSignedIn() &&
+          request.auth.uid == userId &&
+          incoming().uid == existing().uid &&
+          incoming().primaryRole == existing().primaryRole &&
+          incoming().active == existing().active &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'updatedAt'])
+        )
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId) && isAdmin() && isValidAdminMarker(incoming(), userId);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /pricing_configs/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if true;
+      allow create, update: if isValidId(configId) && isStaff() && isValidPricingConfig(incoming());
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    match /schools/{schoolId} {
+      allow get: if isValidId(schoolId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update: if isValidId(schoolId) && isStaff() && isValidSchool(incoming());
+      allow delete: if isValidId(schoolId) && isAdmin();
+    }
+
+    match /contract_requests/{requestId} {
+      allow get: if isValidId(requestId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(requestId) && isValidContractRequest(incoming()) && incoming().status == 'request_received';
+      allow update: if isValidId(requestId) && isStaff() && isValidContractRequest(incoming());
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    match /contracts/{contractId} {
+      allow get: if isValidId(contractId) && (isStaff() || isSchoolAdminOf(existing().schoolId));
+      allow list: if isStaff() || (isSignedIn() && myRole() == 'school_admin' && resource.data.schoolId == myProfile().schoolId);
+      allow create, update: if isValidId(contractId) && isStaff() && isValidContract(incoming());
+      allow delete: if isValidId(contractId) && isAdmin();
+    }
+
+    match /vehicle_owners/{ownerId} {
+      allow get: if isValidId(ownerId) && (isStaff() || (isSignedIn() && myRole() == 'vehicle_owner' && existing().id == myProfile().ownerId));
+      allow list: if isStaff() || (isSignedIn() && myRole() == 'vehicle_owner' && resource.data.id == myProfile().ownerId);
+      allow create, update: if isValidId(ownerId) && isStaff() && isValidVehicleOwner(incoming());
+      allow delete: if isValidId(ownerId) && isAdmin();
+    }
+
+    match /drivers/{driverId} {
+      allow get: if isValidId(driverId) && (isStaff() || isSchoolAdminOf(existing().employerSchoolId) || isDriverOf(existing().id));
+      allow list: if isStaff() || (isSignedIn() && myRole() == 'school_admin' && resource.data.employerSchoolId == myProfile().schoolId) || (isSignedIn() && myRole() == 'driver' && resource.data.id == myProfile().driverId);
+      allow create: if isValidId(driverId) && isValidDriver(incoming()) && (isStaff() || isSchoolAdminOf(incoming().employerSchoolId));
+      allow update: if isValidId(driverId) && isValidDriver(incoming()) && (
+        isStaff() ||
+        isSchoolAdminOf(existing().employerSchoolId) ||
+        (isDriverOf(existing().id) && incoming().diff(existing()).affectedKeys().hasOnly(['availabilityStatus', 'lastCheckInTime']))
+      );
+      allow delete: if isValidId(driverId) && isAdmin();
+    }
+
+    match /vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId) && (
+        isStaff() ||
+        isSchoolAdminOf(existing().assignedSchoolId) ||
+        isDriverOf(existing().assignedDriverId) ||
+        (isSignedIn() && myRole() == 'vehicle_owner' && existing().ownerId == myProfile().ownerId)
+      );
+      allow list: if isStaff() ||
+        (isSignedIn() && myRole() == 'school_admin' && resource.data.assignedSchoolId == myProfile().schoolId) ||
+        (isSignedIn() && myRole() == 'driver' && resource.data.assignedDriverId == myProfile().driverId) ||
+        (isSignedIn() && myRole() == 'vehicle_owner' && resource.data.ownerId == myProfile().ownerId);
+      allow create: if isValidId(vehicleId) && isValidVehicle(incoming()) && (isStaff() || isSchoolAdminOf(incoming().assignedSchoolId));
+      allow update: if isValidId(vehicleId) && isValidVehicle(incoming()) && (
+        isStaff() ||
+        isSchoolAdminOf(existing().assignedSchoolId) ||
+        (isDriverOf(existing().assignedDriverId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fuelPercent']))
+      );
+      allow delete: if isValidId(vehicleId) && isAdmin();
+    }
+
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && (
+        isStaff() ||
+        isSchoolAdminOf(existing().schoolId) ||
+        (isSignedIn() && myRole() == 'driver') ||
+        (isSignedIn() && existing().guardianUid == request.auth.uid)
+      );
+      allow list: if isStaff() ||
+        (isSignedIn() && myRole() == 'school_admin' && resource.data.schoolId == myProfile().schoolId) ||
+        (isSignedIn() && myRole() == 'driver') ||
+        (isSignedIn() && resource.data.guardianUid == request.auth.uid);
+      allow create: if isValidId(studentId) && isValidStudent(incoming()) && (isStaff() || isSchoolAdminOf(incoming().schoolId));
+      allow update: if isValidId(studentId) && isValidStudent(incoming()) && (
+        isStaff() ||
+        isSchoolAdminOf(existing().schoolId) ||
+        (isSignedIn() && isActiveUser() && myRole() == 'driver' && incoming().diff(existing()).affectedKeys().hasOnly(['currentJourneyState', 'handoverPinStatus', 'handoverPin'])) ||
+        (isSignedIn() && existing().guardianUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['handoverPin', 'handoverPinStatus', 'handoverPinMasked', 'handoverPinRotatedAt', 'currentJourneyState', 'absentDate']))
+      );
+      allow delete: if isValidId(studentId) && isAdmin();
+    }
+
+    match /routes/{routeId} {
+      allow get: if isValidId(routeId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update: if isValidId(routeId) && isStaff() && isValidRoute(incoming());
+      allow delete: if isValidId(routeId) && isAdmin();
+    }
+
+    match /trips/{tripId} {
+      allow get: if isValidId(tripId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(tripId) && isStaff() && isValidTrip(incoming());
+      allow update: if isValidId(tripId) && isValidTrip(incoming()) && (
+        isStaff() ||
+        (isDriverOf(existing().driverId) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'state', 'lastLat', 'lastLng', 'lastLocationAt', 'gpsStatus',
+          'emptyBusSweepVerified', 'emptyBusSweepAt', 'delayReason', 'delayNote',
+          'delayReportedAt', 'progressT', 'updatedAt'
+        ]))
+      );
+      allow delete: if isValidId(tripId) && isAdmin();
+    }
+
+    match /attendance_events/{eventId} {
+      allow get: if isValidId(eventId) && isSignedIn();
+      allow list: if isStaff() || (isSignedIn() && (myRole() == 'school_admin' || myRole() == 'driver'));
+      allow create: if isValidId(eventId) && isValidAttendanceEvent(incoming()) && (isStaff() || (isSignedIn() && isActiveUser() && myRole() == 'driver' && incoming().actorUid == request.auth.uid) || (isSignedIn() && myRole() == 'parent_guardian' && incoming().actorUid == request.auth.uid && incoming().eventType == 'absent'));
+      allow update, delete: if isValidId(eventId) && isAdmin();
+    }
+
+    match /incidents/{incidentId} {
+      allow get: if isValidId(incidentId) && (isStaff() || isSchoolAdminOf(existing().schoolId) || (isSignedIn() && existing().reporterUid == request.auth.uid));
+      allow list: if isStaff() || (isSignedIn() && myRole() == 'school_admin' && resource.data.schoolId == myProfile().schoolId) || (isSignedIn() && resource.data.reporterUid == request.auth.uid);
+      allow create: if isValidId(incidentId) && isValidIncident(incoming()) && (
+        isStaff() || (isSignedIn() && incoming().reporterUid == request.auth.uid && incoming().status == 'new')
+      );
+      allow update: if isValidId(incidentId) && isStaff() && isValidIncident(incoming());
+      allow delete: if isValidId(incidentId) && isAdmin();
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && (isStaff() || isSchoolAdminOf(existing().schoolId) || (isSignedIn() && existing().guardianUid == request.auth.uid));
+      allow list: if isStaff() || (isSignedIn() && myRole() == 'school_admin' && resource.data.schoolId == myProfile().schoolId) || (isSignedIn() && resource.data.guardianUid == request.auth.uid);
+      allow create: if isValidId(invoiceId) && isValidInvoice(incoming()) && (
+        isStaff() ||
+        (isSignedIn() && incoming().guardianUid == request.auth.uid && incoming().status == 'pending_provider' && incoming().payerType == 'guardian' && incoming().amountAoa > 0)
+      );
+      allow update: if isValidId(invoiceId) && isStaff() && isValidInvoice(incoming());
+      allow delete: if isValidId(invoiceId) && isAdmin();
+    }
+
+    match /transport_change_requests/{requestId} {
+      allow get: if isValidId(requestId) && (isStaff() || isSchoolAdminOf(existing().schoolId));
+      allow list: if isStaff() || (isSignedIn() && myRole() == 'school_admin' && resource.data.schoolId == myProfile().schoolId);
+      allow create: if isValidId(requestId) && isValidTransportRequest(incoming()) && (
+        isStaff() ||
+        (isSchoolAdminOf(incoming().schoolId) && incoming().requestedByUid == request.auth.uid && incoming().status == 'pending') ||
+        (isVerified() && incoming().requestedByUid == request.auth.uid && incoming().status == 'pending')
+      );
+      allow update: if isValidId(requestId) && isStaff() && isValidTransportRequest(incoming());
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    match /route_schedules/{scheduleId} {
+      allow get: if isValidId(scheduleId) && (isStaff() || isSchoolAdminOf(existing().schoolId) || isDriverOf(existing().driverId));
+      allow list: if isStaff() || (isSignedIn() && myRole() == 'school_admin' && resource.data.schoolId == myProfile().schoolId) || (isSignedIn() && myRole() == 'driver' && resource.data.driverId == myProfile().driverId);
+      allow create, update: if isValidId(scheduleId) && isValidRouteSchedule(incoming()) && (isStaff() || isSchoolAdminOf(incoming().schoolId));
+      allow delete: if isValidId(scheduleId) && (isAdmin() || isSchoolAdminOf(existing().schoolId));
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (isStaff() || (isSignedIn() && existing().userUid == request.auth.uid));
+      allow list: if isStaff() || (isSignedIn() && resource.data.userUid == request.auth.uid);
+      allow create: if isValidId(notificationId) && isValidNotification(incoming()) && (isStaff() || (isSignedIn() && isActiveUser() && myRole() == 'driver'));
+      allow update: if isValidId(notificationId) && isValidNotification(incoming()) && (
+        isStaff() ||
+        (isSignedIn() && existing().userUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['readAt']))
+      );
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(logId) && isValidAuditLog(incoming()) && (isStaff() || (isSignedIn() && incoming().actorUid == request.auth.uid));
+      allow update, delete: if isValidId(logId) && isAdmin();
+    }
+
+    match /meta/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+      allow list: if false;
+      allow create, update: if isValidId(docId) && isAdmin();
+      allow delete: if false;
+    }
+  }
+}

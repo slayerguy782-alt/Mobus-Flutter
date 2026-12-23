@@ -1,0 +1,1300 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
+
+import '../firebase_options.dart';
+import '../models/mobus_models.dart';
+
+class MobusFirebaseService extends ChangeNotifier {
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  late final FirebaseFirestore _db = FirebaseFirestore.instanceFor(
+    app: Firebase.app(),
+    databaseId: DefaultFirebaseOptions.firestoreDatabaseId,
+  );
+  final _uuid = const Uuid();
+  final _rand = Random();
+
+  User? firebaseUser;
+  UserProfileModel? profile;
+  bool loading = true;
+  String? authError;
+
+  MobusFirebaseService() {
+    _auth.authStateChanges().listen((user) async {
+      firebaseUser = user;
+      if (user != null) {
+        await _syncProfile(user);
+      } else {
+        profile = null;
+      }
+      loading = false;
+      notifyListeners();
+    });
+  }
+
+  int _nextId() =>
+      (DateTime.now().millisecondsSinceEpoch % 100000000) * 10 + _rand.nextInt(10);
+
+  String _nowIso() => DateTime.now().toUtc().toIso8601String();
+
+  String _fourDigitPin() => (1000 + _rand.nextInt(9000)).toString();
+
+  Future<void> _syncProfile(User user) async {
+    try {
+      authError = null;
+      final ref = _db.collection('users').doc(user.uid);
+      final snap = await ref.get();
+      final adminSnap =
+          await _db.collection('admins').doc(user.uid).get().catchError((_) => ref.get());
+      final isBootstrap = adminSnap.exists && adminSnap.reference.parent.id == 'admins';
+      final iso = _nowIso();
+
+      if (!snap.exists) {
+        final data = <String, dynamic>{
+          'uid': user.uid,
+          'email': user.email ?? '${user.uid}@mobus.com',
+          'fullName': user.displayName?.trim().isNotEmpty == true
+              ? user.displayName!.trim()
+              : (user.email ?? 'Utilizador MôBus').split('@').first,
+          'phone': '+244 923 000 000',
+          'primaryRole': isBootstrap ? 'mobuss_super_admin' : 'parent_guardian',
+          'active': true,
+          'numericId': isBootstrap ? 1 : _nextId(),
+          'schoolId': isBootstrap ? 1 : null,
+          'driverId': isBootstrap ? 1 : null,
+          'ownerId': isBootstrap ? 1 : null,
+          'createdAt': iso,
+          'updatedAt': iso,
+        };
+        await ref.set(data);
+        profile = UserProfileModel.fromMap(data);
+      } else {
+        final existing = Map<String, dynamic>.from(snap.data()!);
+        if (isBootstrap && existing['primaryRole'] != 'mobuss_super_admin') {
+          existing['primaryRole'] = 'mobuss_super_admin';
+          existing['active'] = true;
+          existing['schoolId'] = existing['schoolId'] ?? 1;
+          existing['driverId'] = existing['driverId'] ?? 1;
+          existing['ownerId'] = existing['ownerId'] ?? 1;
+          existing['updatedAt'] = iso;
+          await ref.set(existing);
+        }
+        profile = UserProfileModel.fromMap(existing);
+      }
+    } catch (e) {
+      authError = 'Erro ao carregar perfil Firebase: $e';
+    }
+  }
+
+  Future<void> signInWithEmail(String email, String password) async {
+    authError = null;
+    notifyListeners();
+    final raw = email.trim();
+    final identifier = raw.contains('@') ? raw : '${raw.toLowerCase()}@mobus.com';
+    try {
+      await _auth.signInWithEmailAndPassword(
+        email: identifier,
+        password: password,
+      );
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'operation-not-allowed') {
+        authError =
+            'Email/Password ainda não está ativado no Firebase Console. Ative em Authentication → Sign-in method.';
+      } else {
+        authError = e.message ?? 'Credenciais inválidas.';
+      }
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> sendPasswordResetEmail(String input) async {
+    authError = null;
+    final raw = input.trim();
+    if (raw.isEmpty) {
+      throw ArgumentError('Introduza o seu utilizador ou e-mail.');
+    }
+    final identifier =
+        raw.contains('@') ? raw : '${raw.toLowerCase()}@mobus.com';
+    await _auth.sendPasswordResetEmail(email: identifier);
+  }
+
+  Future<void> signOut() async {
+    await _auth.signOut();
+    profile = null;
+    notifyListeners();
+  }
+
+  // ---- Real-time Streams ----
+
+  Stream<List<RouteModel>> routesStream() {
+    return _db.collection('routes').limit(30).snapshots().map(
+          (snap) => snap.docs.map((d) => RouteModel.fromMap(d.data())).toList(),
+        );
+  }
+
+  Stream<List<TripModel>> tripsStream() {
+    return _db.collection('trips').limit(30).snapshots().map(
+          (snap) => snap.docs.map((d) => TripModel.fromMap(d.data())).toList(),
+        );
+  }
+
+  Stream<List<StudentModel>> myStudentsStream() {
+    final p = profile;
+    if (p == null) return Stream.value([]);
+    final query = p.isStaff
+        ? _db.collection('students').limit(50)
+        : _db
+            .collection('students')
+            .where('guardianUid', isEqualTo: p.uid)
+            .limit(20);
+    return query.snapshots().map(
+          (snap) =>
+              snap.docs.map((d) => StudentModel.fromMap(d.data())).toList(),
+        );
+  }
+
+  Stream<List<StudentModel>> allStudentsStream({int? schoolId}) {
+    Query<Map<String, dynamic>> q = _db.collection('students').limit(100);
+    if (schoolId != null) {
+      q = _db
+          .collection('students')
+          .where('schoolId', isEqualTo: schoolId)
+          .limit(100);
+    }
+    return q.snapshots().map(
+          (snap) =>
+              snap.docs.map((d) => StudentModel.fromMap(d.data())).toList(),
+        );
+  }
+
+  Stream<List<VehicleModel>> vehiclesStream({int? schoolId}) {
+    Query<Map<String, dynamic>> q = _db.collection('vehicles').limit(100);
+    if (schoolId != null) {
+      q = _db
+          .collection('vehicles')
+          .where('assignedSchoolId', isEqualTo: schoolId)
+          .limit(100);
+    }
+    return q.snapshots().map(
+          (snap) =>
+              snap.docs.map((d) => VehicleModel.fromMap(d.data())).toList(),
+        );
+  }
+
+  Stream<List<DriverModel>> driversStream({int? schoolId}) {
+    Query<Map<String, dynamic>> q = _db.collection('drivers').limit(100);
+    if (schoolId != null) {
+      q = _db
+          .collection('drivers')
+          .where('employerSchoolId', isEqualTo: schoolId)
+          .limit(100);
+    }
+    return q.snapshots().map(
+          (snap) =>
+              snap.docs.map((d) => DriverModel.fromMap(d.data())).toList(),
+        );
+  }
+
+  Stream<List<IncidentModel>> incidentsStream() {
+    return _db
+        .collection('incidents')
+        .orderBy('createdAt', descending: true)
+        .limit(50)
+        .snapshots()
+        .map((snap) =>
+            snap.docs.map((d) => IncidentModel.fromMap(d.data())).toList());
+  }
+
+  Stream<List<InvoiceModel>> invoicesStream({bool ownOnly = false}) {
+    final p = profile;
+    if (p == null) return Stream.value([]);
+    Query<Map<String, dynamic>> q = ownOnly && !p.isStaff
+        ? _db
+            .collection('invoices')
+            .where('guardianUid', isEqualTo: p.uid)
+            .limit(30)
+        : _db.collection('invoices').limit(50);
+    return q.snapshots().map((snap) =>
+        snap.docs.map((d) => InvoiceModel.fromMap(d.data())).toList());
+  }
+
+  Stream<List<Map<String, dynamic>>> contractRequestsStream() {
+    return _db
+        .collection('contract_requests')
+        .limit(50)
+        .snapshots()
+        .map((snap) => snap.docs.map((d) => d.data()).toList());
+  }
+
+  Stream<List<Map<String, dynamic>>> auditLogsStream() {
+    return _db
+        .collection('audit_logs')
+        .orderBy('createdAt', descending: true)
+        .limit(50)
+        .snapshots()
+        .map((snap) => snap.docs.map((d) => d.data()).toList());
+  }
+
+  Stream<PricingConfigModel> pricingStream() {
+    return _db
+        .collection('pricing_configs')
+        .doc('default')
+        .snapshots()
+        .map((snap) {
+      if (!snap.exists || snap.data() == null) {
+        return const PricingConfigModel();
+      }
+      return PricingConfigModel.fromMap(snap.data()!);
+    });
+  }
+
+  Stream<List<NotificationModel>> notificationsStream() {
+    final p = profile;
+    if (p == null) return Stream.value([]);
+    return _db
+        .collection('notifications')
+        .where('userUid', isEqualTo: p.uid)
+        .limit(40)
+        .snapshots()
+        .map((snap) {
+      final list = snap.docs
+          .map((d) => NotificationModel.fromMap(d.data()))
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return list;
+    });
+  }
+
+  Stream<Map<String, dynamic>?> myOwnerProfileStream() {
+    final ownerId = profile?.ownerId;
+    if (ownerId == null) return Stream.value(null);
+    return _db
+        .collection('vehicle_owners')
+        .doc('$ownerId')
+        .snapshots()
+        .map((snap) => snap.data());
+  }
+
+  Stream<List<VehicleModel>> myOwnerVehiclesStream() {
+    final ownerId = profile?.ownerId;
+    if (ownerId == null) return Stream.value([]);
+    return _db
+        .collection('vehicles')
+        .where('ownerId', isEqualTo: ownerId)
+        .limit(50)
+        .snapshots()
+        .map((snap) =>
+            snap.docs.map((d) => VehicleModel.fromMap(d.data())).toList());
+  }
+
+  // ---- Parent & Client Actions ----
+
+  Future<void> markNotificationRead(int notificationId) async {
+    await _db.collection('notifications').doc('$notificationId').update({
+      'readAt': _nowIso(),
+    });
+  }
+
+  Future<void> markAllNotificationsRead(List<NotificationModel> items) async {
+    final unread = items.where((n) => n.isUnread).toList();
+    if (unread.isEmpty) return;
+    final batch = _db.batch();
+    final iso = _nowIso();
+    for (final n in unread) {
+      batch.update(_db.collection('notifications').doc('${n.id}'), {
+        'readAt': iso,
+      });
+    }
+    await batch.commit();
+  }
+
+  Future<void> updateMyProfile({
+    required String fullName,
+    required String phone,
+  }) async {
+    final p = profile;
+    if (p == null) return;
+    final trimmedName = fullName.trim();
+    final trimmedPhone = phone.trim();
+    if (trimmedName.isEmpty) return;
+    await _db.collection('users').doc(p.uid).update({
+      'fullName': trimmedName,
+      'phone': trimmedPhone,
+      'updatedAt': _nowIso(),
+    });
+    profile = UserProfileModel(
+      uid: p.uid,
+      email: p.email,
+      fullName: trimmedName,
+      phone: trimmedPhone,
+      primaryRole: p.primaryRole,
+      active: p.active,
+      schoolId: p.schoolId,
+      driverId: p.driverId,
+      ownerId: p.ownerId,
+    );
+    notifyListeners();
+  }
+
+  Future<void> submitAccountDeletionRequest(String reason) async {
+    final p = profile;
+    if (p == null) return;
+    final id = _nextId();
+    final note =
+        reason.trim().isEmpty ? 'solicitado na app' : reason.trim();
+    final rawSummary = 'Pedido de eliminação de conta: $note';
+    final safeSummary =
+        rawSummary.length > 500 ? rawSummary.substring(0, 500) : rawSummary;
+    await _db.collection('audit_logs').doc('$id').set({
+      'id': id,
+      'actorUid': p.uid,
+      'actorEmail': p.email,
+      'actorRole': p.primaryRole,
+      'action': 'auth.deletion_requested',
+      'targetEntity': 'users',
+      'targetId': p.uid,
+      'summary': safeSummary,
+      'createdAt': _nowIso(),
+    });
+  }
+
+  Future<String> rotateStudentPin(int studentId) async {
+    final newPin = _fourDigitPin();
+    await _db.collection('students').doc('$studentId').update({
+      'handoverPin': newPin,
+      'handoverPinStatus': 'active',
+      'handoverPinMasked': '••••',
+      'handoverPinRotatedAt': _nowIso(),
+    });
+    return newPin;
+  }
+
+  Future<void> markStudentAbsent(int studentId, String reason) async {
+    final id = _nextId();
+    await _db.collection('attendance_events').doc('$id').set({
+      'id': id,
+      'eventId': _uuid.v4(),
+      'studentId': studentId,
+      'actorUid': profile?.uid,
+      'eventType': 'absent',
+      'verificationResult': 'accepted',
+      'occurredAt': _nowIso(),
+      'notes': reason,
+    });
+    await _db.collection('students').doc('$studentId').update({
+      'currentJourneyState': 'absent',
+      'absentDate': _nowIso().substring(0, 10),
+    });
+  }
+
+  Future<void> clearStudentAbsence(int studentId) async {
+    await _db.collection('students').doc('$studentId').update({
+      'currentJourneyState': 'expected',
+      'absentDate': null,
+    });
+  }
+
+  Future<InvoiceModel?> createPaymentIntent({
+    required StudentModel student,
+    int? amountAoa,
+  }) async {
+    final p = profile;
+    if (p == null) return null;
+
+    PricingConfigModel pricing = const PricingConfigModel();
+    try {
+      final snap = await _db.collection('pricing_configs').doc('default').get();
+      if (snap.exists && snap.data() != null) {
+        pricing = PricingConfigModel.fromMap(snap.data()!);
+      }
+    } catch (_) {
+      // Fallback to default Angola pricing config
+    }
+
+    final finalAmount = amountAoa ?? pricing.studentMonthlyFeeAoa;
+    final id = _nextId();
+    final ref =
+        '${100 + _rand.nextInt(899)} ${100 + _rand.nextInt(899)} ${100 + _rand.nextInt(899)}';
+    final data = <String, dynamic>{
+      'id': id,
+      'invoiceNumber': 'FT-MB-${DateTime.now().year}-${id % 10000}',
+      'schoolId': student.schoolId,
+      'guardianUid': p.uid,
+      'studentId': student.id,
+      'studentName': student.fullName,
+      'guardianName': p.fullName,
+      'payerType': 'guardian',
+      'phone': p.phone,
+      'description': 'Transporte escolar – mensalidade',
+      'amountAoa': finalAmount,
+      'ivaPercent': pricing.ivaPercent,
+      'paymentMethod': 'multicaixa_express_entity',
+      'paymentEntity': pricing.multicaixaEntityCode,
+      'paymentReferencePin': ref,
+      'status': 'pending_provider',
+      'fiscalStatus': 'proforma_unverified',
+      'createdAt': _nowIso(),
+    };
+    await _db.collection('invoices').doc('$id').set(data);
+    return InvoiceModel.fromMap(data);
+  }
+
+  // ---- Driver Actions, Offline Queue & Parent Notifications ----
+
+  static const String _offlineQueueKey = 'mobus_driver_offline_queue_v1';
+  static const int maxPinAttempts = 5;
+  final Map<int, int> _failedPinAttempts = {};
+  final Map<int, DateTime> _pinLockedUntil = {};
+
+  int remainingPinAttempts(int studentId) =>
+      max(0, maxPinAttempts - (_failedPinAttempts[studentId] ?? 0));
+
+  DateTime? getPinLockExpiry(int studentId) {
+    final until = _pinLockedUntil[studentId];
+    if (until == null) return null;
+    if (DateTime.now().isAfter(until)) {
+      _pinLockedUntil.remove(studentId);
+      _failedPinAttempts.remove(studentId);
+      return null;
+    }
+    return until;
+  }
+
+  Future<void> _pushGuardianNotification({
+    required String guardianUid,
+    required String type,
+    required String title,
+    required String body,
+    int? tripId,
+    int? studentId,
+  }) async {
+    if (guardianUid.trim().isEmpty) return;
+    try {
+      final id = _nextId();
+      await _db.collection('notifications').doc('$id').set({
+        'id': id,
+        'userUid': guardianUid,
+        'type': type,
+        'title': title.length > 160 ? title.substring(0, 160) : title,
+        'body': body.length > 600 ? body.substring(0, 600) : body,
+        'tripId': tripId,
+        'studentId': studentId,
+        'deliveryStatus': 'in_app_only',
+        'createdAt': _nowIso(),
+      });
+    } catch (_) {
+      // Non-fatal notification write
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getOfflineQueue() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_offlineQueueKey);
+    if (raw == null || raw.isEmpty) return [];
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return [];
+    return decoded
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  Future<void> queueOfflineAttendance({
+    required int studentId,
+    required String studentName,
+    required String eventType,
+    int? tripId,
+    double? latitude,
+    double? longitude,
+    String? notes,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final queue = await getOfflineQueue();
+    queue.add({
+      'eventId': _uuid.v4(),
+      'tripId': tripId,
+      'studentId': studentId,
+      'studentName': studentName,
+      'eventType': eventType,
+      'occurredAt': _nowIso(),
+      'latitude': latitude,
+      'longitude': longitude,
+      'notes': notes ?? 'Registado offline pelo motorista.',
+    });
+    await prefs.setString(_offlineQueueKey, jsonEncode(queue));
+  }
+
+  Future<int> flushOfflineQueue() async {
+    final prefs = await SharedPreferences.getInstance();
+    final queue = await getOfflineQueue();
+    if (queue.isEmpty) return 0;
+
+    final remaining = <Map<String, dynamic>>[];
+    int synced = 0;
+
+    for (final item in queue) {
+      try {
+        final id = _nextId();
+        final studentId = (item['studentId'] as num).toInt();
+        final eventType = (item['eventType'] ?? 'boarded').toString();
+        await _db.collection('attendance_events').doc('$id').set({
+          'id': id,
+          'eventId': (item['eventId'] ?? _uuid.v4()).toString(),
+          'tripId': (item['tripId'] as num?)?.toInt(),
+          'studentId': studentId,
+          'actorUid': profile?.uid,
+          'eventType': eventType,
+          'verificationResult': 'accepted',
+          'occurredAt': (item['occurredAt'] ?? _nowIso()).toString(),
+          'receivedAt': _nowIso(),
+          'latitude': item['latitude'] != null
+              ? (item['latitude'] as num).toStringAsFixed(6)
+              : null,
+          'longitude': item['longitude'] != null
+              ? (item['longitude'] as num).toStringAsFixed(6)
+              : null,
+          'notes': (item['notes'] ?? 'Sincronizado da fila offline.').toString(),
+        });
+        await _db.collection('students').doc('$studentId').update({
+          'currentJourneyState': eventType,
+        });
+        synced++;
+      } catch (_) {
+        remaining.add(item);
+      }
+    }
+
+    await prefs.setString(_offlineQueueKey, jsonEncode(remaining));
+    return synced;
+  }
+
+  Future<void> markQuickAttendance({
+    required StudentModel student,
+    required String eventType,
+    int? tripId,
+    double? latitude,
+    double? longitude,
+  }) async {
+    try {
+      final id = _nextId();
+      await _db.collection('attendance_events').doc('$id').set({
+        'id': id,
+        'eventId': _uuid.v4(),
+        'tripId': tripId,
+        'studentId': student.id,
+        'actorUid': profile?.uid,
+        'eventType': eventType,
+        'verificationResult': 'accepted',
+        'occurredAt': _nowIso(),
+        'latitude': latitude?.toStringAsFixed(6),
+        'longitude': longitude?.toStringAsFixed(6),
+        'notes': 'Presença registada pelo motorista.',
+      });
+      await _db.collection('students').doc('${student.id}').update({
+        'currentJourneyState': eventType,
+      });
+      if (student.guardianUid != null && student.guardianUid!.isNotEmpty) {
+        await _pushGuardianNotification(
+          guardianUid: student.guardianUid!,
+          type: eventType == 'boarded' ? 'boarded' : 'info',
+          title: eventType == 'boarded'
+              ? 'Embarque registado'
+              : 'Estado do aluno atualizado',
+          body: '${student.fullName} — estado atualizado para $eventType.',
+          tripId: tripId,
+          studentId: student.id,
+        );
+      }
+    } catch (_) {
+      await queueOfflineAttendance(
+        studentId: student.id,
+        studentName: student.fullName,
+        eventType: eventType,
+        tripId: tripId,
+        latitude: latitude,
+        longitude: longitude,
+      );
+      rethrow;
+    }
+  }
+
+  Future<void> updateTripState(
+    int tripId,
+    String nextState, {
+    String? routeCode,
+    bool emptyBusSweepVerified = false,
+  }) async {
+    if (nextState == 'completed' && !emptyBusSweepVerified) {
+      throw StateError(
+        'Confirme primeiro a vistoria anti-esquecimento (Autocarro Vazio) antes de concluir a viagem.',
+      );
+    }
+
+    await _db.collection('trips').doc('$tripId').update({
+      'state': nextState,
+      'updatedAt': _nowIso(),
+    });
+
+    if ((nextState == 'in_progress' || nextState == 'return_in_progress') &&
+        routeCode != null &&
+        routeCode.isNotEmpty) {
+      try {
+        final studentsSnap = await _db
+            .collection('students')
+            .where('routeCode', isEqualTo: routeCode)
+            .limit(100)
+            .get();
+        for (final doc in studentsSnap.docs) {
+          final data = doc.data();
+          final gUid = (data['guardianUid'] ?? '').toString();
+          if (gUid.isNotEmpty) {
+            await _pushGuardianNotification(
+              guardianUid: gUid,
+              type: 'trip_started',
+              title: nextState == 'return_in_progress'
+                  ? 'Regresso escolar iniciado'
+                  : 'Autocarro a caminho',
+              body:
+                  'A rota $routeCode iniciou viagem. Acompanhe no mapa em tempo real.',
+              tripId: tripId,
+              studentId: (data['id'] as num?)?.toInt(),
+            );
+          }
+        }
+      } catch (_) {
+        // Non-fatal fanout error
+      }
+    }
+  }
+
+  Future<void> publishTripLocation(int tripId, double lat, double lng) async {
+    await _db.collection('trips').doc('$tripId').update({
+      'lastLat': lat.toStringAsFixed(6),
+      'lastLng': lng.toStringAsFixed(6),
+      'lastLocationAt': _nowIso(),
+      'gpsStatus': 'live',
+      'updatedAt': _nowIso(),
+    });
+  }
+
+  Future<void> verifyEmptyBusSweep(int tripId) async {
+    await _db.collection('trips').doc('$tripId').update({
+      'emptyBusSweepVerified': true,
+      'emptyBusSweepAt': _nowIso(),
+      'updatedAt': _nowIso(),
+    });
+  }
+
+  Future<void> reportTripDelay(
+    int tripId,
+    String reason,
+    String note, {
+    String? routeCode,
+    double? latitude,
+    double? longitude,
+  }) async {
+    final patch = <String, dynamic>{
+      'state': 'delayed',
+      'delayReason': reason,
+      'delayNote': note,
+      'delayReportedAt': _nowIso(),
+      'updatedAt': _nowIso(),
+    };
+    if (latitude != null && longitude != null) {
+      patch['lastLat'] = latitude.toStringAsFixed(6);
+      patch['lastLng'] = longitude.toStringAsFixed(6);
+      patch['lastLocationAt'] = _nowIso();
+      patch['gpsStatus'] = 'live';
+    }
+    await _db.collection('trips').doc('$tripId').update(patch);
+
+    if (routeCode != null && routeCode.isNotEmpty) {
+      try {
+        final studentsSnap = await _db
+            .collection('students')
+            .where('routeCode', isEqualTo: routeCode)
+            .limit(100)
+            .get();
+        for (final doc in studentsSnap.docs) {
+          final data = doc.data();
+          final gUid = (data['guardianUid'] ?? '').toString();
+          if (gUid.isNotEmpty) {
+            await _pushGuardianNotification(
+              guardianUid: gUid,
+              type: 'delay',
+              title: 'Atraso na rota $routeCode',
+              body:
+                  'Motivo: $reason.${note.trim().isNotEmpty ? ' ${note.trim()}' : ''}',
+              tripId: tripId,
+              studentId: (data['id'] as num?)?.toInt(),
+            );
+          }
+        }
+      } catch (_) {
+        // Non-fatal fanout error
+      }
+    }
+  }
+
+  Future<bool> validateHandoverPin({
+    required StudentModel student,
+    required String enteredPin,
+    required String phase,
+    int? tripId,
+  }) async {
+    final lockUntil = getPinLockExpiry(student.id);
+    if (lockUntil != null) {
+      throw StateError(
+        'Muitas tentativas falhadas. Aguarde antes de tentar novamente.',
+      );
+    }
+
+    final valid = (student.handoverPin ?? '') == enteredPin.trim();
+    final id = _nextId();
+    await _db.collection('attendance_events').doc('$id').set({
+      'id': id,
+      'eventId': _uuid.v4(),
+      'tripId': tripId,
+      'studentId': student.id,
+      'actorUid': profile?.uid,
+      'eventType': valid
+          ? (phase == 'boarding' ? 'boarded' : 'handed_over')
+          : 'pin_failed',
+      'pinPhase': phase,
+      'verificationResult': valid ? 'valid' : 'invalid',
+      'occurredAt': _nowIso(),
+      'notes': valid ? 'PIN validado ($phase).' : 'PIN incorreto.',
+    });
+
+    if (valid) {
+      _failedPinAttempts.remove(student.id);
+      _pinLockedUntil.remove(student.id);
+      await _db.collection('students').doc('${student.id}').update({
+        'currentJourneyState':
+            phase == 'boarding' ? 'boarded' : 'handed_over',
+        'handoverPinStatus': phase == 'dropoff' ? 'used' : 'active',
+      });
+      if (student.guardianUid != null && student.guardianUid!.isNotEmpty) {
+        await _pushGuardianNotification(
+          guardianUid: student.guardianUid!,
+          type: phase == 'boarding' ? 'boarded' : 'handed_over',
+          title: phase == 'boarding'
+              ? 'Embarque validado'
+              : 'Entrega segura confirmada',
+          body:
+              '${student.fullName} — ${phase == 'boarding' ? 'embarque' : 'entrega'} confirmado via PIN.',
+          tripId: tripId,
+          studentId: student.id,
+        );
+      }
+    } else {
+      final attempts = (_failedPinAttempts[student.id] ?? 0) + 1;
+      _failedPinAttempts[student.id] = attempts;
+      if (attempts >= maxPinAttempts) {
+        _pinLockedUntil[student.id] =
+            DateTime.now().add(const Duration(minutes: 2));
+      }
+      await _db.collection('students').doc('${student.id}').update({
+        'currentJourneyState': 'verification_failed',
+      });
+    }
+    return valid;
+  }
+
+  Future<void> createIncident({
+    required String category,
+    required String severity,
+    required String description,
+    String? routeCode,
+    int? tripId,
+    double? latitude,
+    double? longitude,
+  }) async {
+    final p = profile;
+    if (p == null) return;
+    final id = _nextId();
+    await _db.collection('incidents').doc('$id').set({
+      'id': id,
+      'tripId': tripId,
+      'schoolId': p.schoolId ?? 1,
+      'routeCode': routeCode ?? 'ROTA-A',
+      'category': category,
+      'severity': severity,
+      'description': description,
+      'reporterName': p.fullName,
+      'reporterRole': p.primaryRole,
+      'reporterUid': p.uid,
+      'latitude': latitude,
+      'longitude': longitude,
+      'status': 'new',
+      'createdAt': _nowIso(),
+      'updatedAt': _nowIso(),
+    });
+  }
+
+  // ---- School Portal & Admin Actions ----
+
+  Future<String> addStudent({
+    required int schoolId,
+    required String fullName,
+    required String routeCode,
+    required String stopName,
+    required String guardianName,
+    required String guardianPhone,
+    String? guardianEmail,
+  }) async {
+    final id = _nextId();
+    final pin = _fourDigitPin();
+    final emailTrim = guardianEmail?.trim().toLowerCase();
+    await _db.collection('students').doc('$id').set({
+      'id': id,
+      'fullName': fullName.trim(),
+      'schoolId': schoolId,
+      'routeCode': routeCode.trim().toUpperCase(),
+      'stopName': stopName.trim(),
+      'shift': 'both',
+      'enrollmentStatus': 'active',
+      'currentJourneyState': 'expected',
+      'pinPolicy': 'both',
+      'guardianUid': profile?.uid ?? '',
+      'guardianName': guardianName.trim(),
+      'guardianPhone': guardianPhone.trim(),
+      'guardianEmail': (emailTrim != null && emailTrim.isNotEmpty) ? emailTrim : null,
+      'handoverPin': pin,
+      'handoverPinStatus': 'active',
+      'handoverPinMasked': '••••',
+      'handoverPinRotatedAt': _nowIso(),
+      'createdAt': _nowIso(),
+    });
+    return pin;
+  }
+
+  Stream<List<SchoolModel>> schoolsStream() {
+    return _db.collection('schools').limit(50).snapshots().map(
+          (snap) => snap.docs.map((d) => SchoolModel.fromMap(d.data())).toList(),
+        );
+  }
+
+  Stream<List<RouteScheduleModel>> routeSchedulesStream({int? schoolId}) {
+    Query<Map<String, dynamic>> q = _db.collection('route_schedules').limit(80);
+    if (schoolId != null) {
+      q = _db
+          .collection('route_schedules')
+          .where('schoolId', isEqualTo: schoolId)
+          .limit(80);
+    }
+    return q.snapshots().map((snap) =>
+        snap.docs.map((d) => RouteScheduleModel.fromMap(d.data())).toList());
+  }
+
+  Stream<List<TransportChangeRequestModel>> changeRequestsStream({
+    int? schoolId,
+  }) {
+    Query<Map<String, dynamic>> q =
+        _db.collection('transport_change_requests').limit(80);
+    if (schoolId != null) {
+      q = _db
+          .collection('transport_change_requests')
+          .where('schoolId', isEqualTo: schoolId)
+          .limit(80);
+    }
+    return q.snapshots().map((snap) {
+      final list = snap.docs
+          .map((d) => TransportChangeRequestModel.fromMap(d.data()))
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return list;
+    });
+  }
+
+  Future<void> linkStudentGuardian({
+    required int studentId,
+    required String guardianName,
+    required String guardianPhone,
+    required String guardianEmail,
+    String? guardianUid,
+  }) async {
+    final patch = <String, dynamic>{
+      'guardianName': guardianName.trim(),
+      'guardianPhone': guardianPhone.trim(),
+      'guardianEmail': guardianEmail.trim().toLowerCase(),
+    };
+    if (guardianUid != null && guardianUid.trim().isNotEmpty) {
+      patch['guardianUid'] = guardianUid.trim();
+    }
+    await _db.collection('students').doc('$studentId').update(patch);
+  }
+
+  Future<void> addDriver({
+    required int schoolId,
+    required String fullName,
+    required String phone,
+    required String licenceNumber,
+    String licenceCategory = 'Pesados Profissional D',
+    String licenceExpiry = '2028-12-31',
+  }) async {
+    final id = _nextId();
+    await _db.collection('drivers').doc('$id').set({
+      'id': id,
+      'fullName': fullName.trim(),
+      'phone': phone.trim(),
+      'licenceCategory': licenceCategory.trim(),
+      'licenceNumber': licenceNumber.trim(),
+      'licenceExpiry': licenceExpiry.trim(),
+      'employerType': 'school',
+      'employerSchoolId': schoolId,
+      'verificationStatus': 'verified',
+      'availabilityStatus': 'available',
+      'ratingAvg': '5.0',
+      'tripsCompleted': 0,
+      'monthlyCompensationAoa': 33000,
+      'createdAt': _nowIso(),
+    });
+  }
+
+  Future<void> updateDriverStatus({
+    required int driverId,
+    String? verificationStatus,
+    String? availabilityStatus,
+  }) async {
+    final patch = <String, dynamic>{};
+    if (verificationStatus != null) {
+      patch['verificationStatus'] = verificationStatus;
+      if (verificationStatus == 'suspended') {
+        patch['availabilityStatus'] = 'off_duty';
+      }
+    }
+    if (availabilityStatus != null) {
+      patch['availabilityStatus'] = availabilityStatus;
+    }
+    if (patch.isEmpty) return;
+    await _db.collection('drivers').doc('$driverId').update(patch);
+  }
+
+  Future<void> addVehicle({
+    required int schoolId,
+    required int fleetNumber,
+    required String plate,
+    required int capacity,
+    String? routeCode,
+    int? assignedDriverId,
+    String insuranceProvider = 'ENSA Seguros de Angola',
+    String dnvtExpiry = '2028-06-30',
+  }) async {
+    final id = _nextId();
+    await _db.collection('vehicles').doc('$id').set({
+      'id': id,
+      'fleetNumber': fleetNumber,
+      'plate': plate.trim().toUpperCase(),
+      'ownershipType': 'school_owned',
+      'assignedSchoolId': schoolId,
+      'assignedDriverId': assignedDriverId,
+      'routeCode': (routeCode != null && routeCode.trim().isNotEmpty)
+          ? routeCode.trim().toUpperCase()
+          : 'ROTA-A',
+      'capacity': capacity.clamp(1, 120),
+      'status': assignedDriverId != null ? 'assigned' : 'available',
+      'fuelPercent': 100,
+      'dnvtExpiry': dnvtExpiry.trim(),
+      'dnvtStatus': 'valid',
+      'insuranceProvider': insuranceProvider.trim(),
+      'insuranceStatus': 'valid',
+      'verificationStatus': 'verified',
+      'createdAt': _nowIso(),
+    });
+  }
+
+  Future<void> updateVehicleStatus({
+    required int vehicleId,
+    required String status,
+  }) async {
+    await _db.collection('vehicles').doc('$vehicleId').update({
+      'status': status,
+    });
+  }
+
+  Future<void> assignVehicleToRoute({
+    required int vehicleId,
+    required String routeCode,
+    String? routeName,
+    int? driverId,
+  }) async {
+    await _db.collection('vehicles').doc('$vehicleId').update({
+      'routeCode': routeCode.trim().toUpperCase(),
+      'routeName': (routeName ?? routeCode).trim(),
+      'assignedDriverId': driverId,
+      'status': 'assigned',
+    });
+  }
+
+  Future<void> addRouteSchedule({
+    required int schoolId,
+    required String routeCode,
+    String? routeName,
+    int? vehicleId,
+    int? driverId,
+    required String daysOfWeek,
+    required String shiftType,
+    required String departureTime,
+    required String arrivalTime,
+    String? notes,
+  }) async {
+    final id = _nextId();
+    final iso = _nowIso();
+    await _db.collection('route_schedules').doc('$id').set({
+      'id': id,
+      'schoolId': schoolId,
+      'vehicleId': vehicleId,
+      'driverId': driverId,
+      'routeCode': routeCode.trim().toUpperCase(),
+      'routeName': (routeName ?? routeCode).trim(),
+      'daysOfWeek': daysOfWeek.trim(),
+      'shiftType': shiftType == 'afternoon' ? 'afternoon' : 'morning',
+      'departureTime': departureTime.trim(),
+      'arrivalTime': arrivalTime.trim(),
+      'active': true,
+      'notes': (notes != null && notes.trim().isNotEmpty)
+          ? (notes.trim().length > 500
+              ? notes.trim().substring(0, 500)
+              : notes.trim())
+          : null,
+      'createdByUid': profile?.uid,
+      'createdAt': iso,
+      'updatedAt': iso,
+    });
+  }
+
+  Future<void> toggleRouteScheduleActive(int scheduleId, bool active) async {
+    await _db.collection('route_schedules').doc('$scheduleId').update({
+      'active': active,
+      'updatedAt': _nowIso(),
+    });
+  }
+
+  Future<void> deleteRouteSchedule(int scheduleId) async {
+    await _db.collection('route_schedules').doc('$scheduleId').delete();
+  }
+
+  Future<void> submitChangeRequest({
+    required int schoolId,
+    required String requestType,
+    required String title,
+    required String details,
+  }) async {
+    final p = profile;
+    if (p == null) return;
+    final id = _nextId();
+    final safeTitle = title.trim();
+    final safeDetails = details.trim();
+    await _db.collection('transport_change_requests').doc('$id').set({
+      'id': id,
+      'schoolId': schoolId,
+      'requestedByUid': p.uid,
+      'requestedByName': p.fullName,
+      'requestType': requestType,
+      'title': safeTitle.length > 180 ? safeTitle.substring(0, 180) : safeTitle,
+      'details':
+          safeDetails.length > 1000 ? safeDetails.substring(0, 1000) : safeDetails,
+      'status': 'pending',
+      'createdAt': _nowIso(),
+    });
+  }
+
+  Future<void> updateIncidentStatus(int incidentId, String status) async {
+    await _db.collection('incidents').doc('$incidentId').update({
+      'status': status,
+      'updatedAt': _nowIso(),
+    });
+  }
+
+  Future<void> reconcileInvoice(int invoiceId) async {
+    await _db.collection('invoices').doc('$invoiceId').update({
+      'status': 'confirmed',
+      'confirmedAt': _nowIso(),
+      'providerReference': 'MCX-${DateTime.now().millisecondsSinceEpoch}',
+    });
+  }
+
+  Future<void> updateContractRequestStatus(int requestId, String status) async {
+    await _db.collection('contract_requests').doc('$requestId').update({
+      'status': status,
+      'reviewedByUid': profile?.uid,
+    });
+    await writeAuditLog(
+      action: 'contract_request.status_updated',
+      targetEntity: 'contract_requests',
+      targetId: '$requestId',
+      summary: 'Estado do pedido de contrato atualizado para $status.',
+    );
+  }
+
+  Future<void> updateTransportChangeRequestStatus(
+    int requestId,
+    String status, {
+    String? reviewNotes,
+  }) async {
+    final patch = <String, dynamic>{
+      'status': status,
+      'reviewedByUid': profile?.uid,
+    };
+    if (reviewNotes != null && reviewNotes.trim().isNotEmpty) {
+      final safe = reviewNotes.trim();
+      patch['reviewNotes'] = safe.length > 500 ? safe.substring(0, 500) : safe;
+    }
+    await _db
+        .collection('transport_change_requests')
+        .doc('$requestId')
+        .update(patch);
+    await writeAuditLog(
+      action: 'transport_request.reviewed',
+      targetEntity: 'transport_change_requests',
+      targetId: '$requestId',
+      summary: 'Pedido escolar #$requestId atualizado para $status.',
+    );
+  }
+
+  Future<void> resolveIncident(
+    int incidentId,
+    String status, {
+    String? resolutionNotes,
+  }) async {
+    final patch = <String, dynamic>{
+      'status': status,
+      'updatedAt': _nowIso(),
+    };
+    if (resolutionNotes != null && resolutionNotes.trim().isNotEmpty) {
+      final safe = resolutionNotes.trim();
+      patch['resolutionNotes'] =
+          safe.length > 600 ? safe.substring(0, 600) : safe;
+    }
+    await _db.collection('incidents').doc('$incidentId').update(patch);
+    await writeAuditLog(
+      action: 'incident.status_updated',
+      targetEntity: 'incidents',
+      targetId: '$incidentId',
+      summary: 'Ocorrência #$incidentId atualizada para $status.',
+    );
+  }
+
+  Future<void> addSchool({
+    required String name,
+    required String municipality,
+    String? address,
+    String? contactName,
+    String? contactPhone,
+    String? contactEmail,
+    String status = 'active',
+  }) async {
+    final id = _nextId();
+    await _db.collection('schools').doc('$id').set({
+      'id': id,
+      'name': name.trim(),
+      'municipality': municipality.trim(),
+      'province': 'Luanda',
+      'address': address?.trim().isNotEmpty == true ? address!.trim() : null,
+      'contactName':
+          contactName?.trim().isNotEmpty == true ? contactName!.trim() : null,
+      'contactPhone':
+          contactPhone?.trim().isNotEmpty == true ? contactPhone!.trim() : null,
+      'contactEmail':
+          contactEmail?.trim().isNotEmpty == true ? contactEmail!.trim() : null,
+      'status': status,
+      'createdAt': _nowIso(),
+    });
+    await writeAuditLog(
+      action: 'school.created',
+      targetEntity: 'schools',
+      targetId: '$id',
+      summary: 'Escola "${name.trim()}" ($municipality) registada.',
+    );
+  }
+
+  Future<void> updatePricingConfig(PricingConfigModel pricing) async {
+    await _db.collection('pricing_configs').doc('default').set({
+      'studentMonthlyFeeAoa': pricing.studentMonthlyFeeAoa,
+      'driverMonthlyFeeAoa': pricing.driverMonthlyFeeAoa,
+      'ivaPercent': pricing.ivaPercent.clamp(0, 50),
+      'companyName': pricing.companyName.trim(),
+      'companyNif': pricing.companyNif.trim(),
+      'companyAddress': pricing.companyAddress.trim(),
+      'multicaixaEntityCode': pricing.multicaixaEntityCode.trim(),
+      'updatedByUid': profile?.uid,
+      'updatedAt': _nowIso(),
+    }, SetOptions(merge: true));
+    await writeAuditLog(
+      action: 'pricing.updated',
+      targetEntity: 'pricing_configs',
+      targetId: 'default',
+      summary:
+          'Tarifário atualizado: Aluno ${pricing.studentMonthlyFeeAoa} Kz, IVA ${pricing.ivaPercent}%, Entidade ${pricing.multicaixaEntityCode}.',
+    );
+  }
+
+  Stream<List<UserProfileModel>> usersStream() {
+    return _db.collection('users').limit(100).snapshots().map(
+          (snap) => snap.docs
+              .map((d) => UserProfileModel.fromMap(d.data()))
+              .toList(),
+        );
+  }
+
+  Future<void> updateUserRole({
+    required String uid,
+    required String primaryRole,
+    bool? active,
+    int? schoolId,
+    int? driverId,
+    int? ownerId,
+  }) async {
+    final patch = <String, dynamic>{
+      'primaryRole': primaryRole,
+      'updatedAt': _nowIso(),
+    };
+    if (active != null) patch['active'] = active;
+    if (schoolId != null) patch['schoolId'] = schoolId;
+    if (driverId != null) patch['driverId'] = driverId;
+    if (ownerId != null) patch['ownerId'] = ownerId;
+    await _db.collection('users').doc(uid).update(patch);
+    await writeAuditLog(
+      action: 'user.role_updated',
+      targetEntity: 'users',
+      targetId: uid,
+      summary: 'Papel do utilizador $uid alterado para $primaryRole.',
+    );
+  }
+
+  Future<void> writeAuditLog({
+    required String action,
+    required String targetEntity,
+    String? targetId,
+    required String summary,
+  }) async {
+    final p = profile;
+    if (p == null) return;
+    try {
+      final id = _nextId();
+      final safeSummary =
+          summary.length > 500 ? summary.substring(0, 500) : summary;
+      await _db.collection('audit_logs').doc('$id').set({
+        'id': id,
+        'actorUid': p.uid,
+        'actorEmail': p.email,
+        'actorRole': p.primaryRole,
+        'action': action,
+        'targetEntity': targetEntity,
+        'targetId': targetId,
+        'summary': safeSummary,
+        'createdAt': _nowIso(),
+      });
+    } catch (_) {
+      // Non-fatal audit write
+    }
+  }
+}

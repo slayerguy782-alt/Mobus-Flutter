@@ -1,0 +1,473 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile with RBAC role and optional school/driver/owner assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "primaryRole": {
+          "type": "string",
+          "enum": [
+            "mobuss_super_admin",
+            "operations_manager",
+            "fleet_manager",
+            "school_account_manager",
+            "finance_officer",
+            "safety_support_agent",
+            "school_admin",
+            "driver",
+            "vehicle_owner",
+            "parent_guardian"
+          ]
+        },
+        "active": { "type": "boolean" },
+        "numericId": { "type": "number" },
+        "schoolId": { "type": "number" },
+        "driverId": { "type": "number" },
+        "ownerId": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "primaryRole", "active", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted admin allowlist marker document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "maxLength": 64 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "grantedAt"]
+    },
+    "School": {
+      "title": "School",
+      "description": "Partner school institution in Angola.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "municipality": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "province": { "type": "string", "maxLength": 80 },
+        "nif": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 200 },
+        "contactName": { "type": "string", "maxLength": 120 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "contactEmail": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["active", "onboarding", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "municipality", "status", "createdAt"]
+    },
+    "ContractRequest": {
+      "title": "ContractRequest",
+      "description": "Public school onboarding contract request submitted from the landing page.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "referenceCode": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9_\\-]+$" },
+        "schoolName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "municipality": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "shiftRegime": { "type": "string", "enum": ["morning", "afternoon", "both"] },
+        "busesRequested": { "type": "number" },
+        "studentsEstimate": { "type": "number" },
+        "estimatedMonthlyAoa": { "type": "number" },
+        "payerPreference": { "type": "string", "enum": ["school", "parent", "mixed", "configurable"] },
+        "contactName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "contactPhone": { "type": "string", "minLength": 6, "maxLength": 40 },
+        "contactEmail": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["request_received", "under_review", "proposal_sent", "accepted", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "referenceCode", "schoolName", "municipality", "busesRequested", "studentsEstimate", "contactName", "contactPhone", "status", "createdAt"]
+    },
+    "Contract": {
+      "title": "Contract",
+      "description": "Active or pending school transport contract.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "contractNumber": { "type": "string", "minLength": 3, "maxLength": 60 },
+        "schoolId": { "type": "number" },
+        "payerModel": { "type": "string", "enum": ["school", "parent", "mixed"] },
+        "pinPolicy": { "type": "string", "enum": ["boarding", "dropoff", "both"] },
+        "busesAllocated": { "type": "number" },
+        "studentsCovered": { "type": "number" },
+        "monthlyValueAoa": { "type": "number" },
+        "shiftRegime": { "type": "string", "enum": ["morning", "afternoon", "both"] },
+        "serviceModel": { "type": "string", "enum": ["software", "full_service"] },
+        "status": { "type": "string", "enum": ["request_received", "under_review", "proposal_sent", "accepted", "active", "suspended", "expired", "rejected"] },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "contractNumber", "schoolId", "payerModel", "pinPolicy", "status", "createdAt"]
+    },
+    "VehicleOwner": {
+      "title": "VehicleOwner",
+      "description": "Independent or MôBus fleet vehicle owner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "ownerType": { "type": "string", "enum": ["mobuss", "independent"] },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "settlementModel": { "type": "string", "enum": ["monthly_fixed", "per_trip"] },
+        "monthlySettlementAoa": { "type": "number" },
+        "verificationStatus": { "type": "string", "enum": ["pending", "verified", "suspended"] }
+      },
+      "required": ["id", "fullName", "ownerType", "verificationStatus"]
+    },
+    "Driver": {
+      "title": "Driver",
+      "description": "School bus driver with licence and compliance fields.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "licenceCategory": { "type": "string", "maxLength": 80 },
+        "licenceNumber": { "type": "string", "maxLength": 60 },
+        "licenceExpiry": { "type": "string", "maxLength": 20 },
+        "employerType": { "type": "string", "enum": ["school", "mobuss"] },
+        "employerSchoolId": { "type": "number" },
+        "verificationStatus": { "type": "string", "enum": ["pending", "verified", "suspended"] },
+        "availabilityStatus": { "type": "string", "enum": ["in_service", "available", "off_duty"] },
+        "ratingAvg": { "type": "string", "maxLength": 16 },
+        "tripsCompleted": { "type": "number" },
+        "monthlyCompensationAoa": { "type": "number" }
+      },
+      "required": ["id", "fullName", "phone", "verificationStatus", "availabilityStatus"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "School bus fleet vehicle with DNVT and insurance status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "fleetNumber": { "type": "number" },
+        "plate": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "ownershipType": { "type": "string", "enum": ["mobuss_owned", "partner_owned", "school_owned"] },
+        "ownerId": { "type": "number" },
+        "assignedDriverId": { "type": "number" },
+        "assignedSchoolId": { "type": "number" },
+        "routeCode": { "type": "string", "maxLength": 32 },
+        "routeName": { "type": "string", "maxLength": 120 },
+        "capacity": { "type": "number" },
+        "status": { "type": "string", "enum": ["available", "assigned", "on_trip", "reserve", "maintenance", "out_of_service", "suspended"] },
+        "fuelPercent": { "type": "number" },
+        "dnvtExpiry": { "type": "string", "maxLength": 20 },
+        "dnvtStatus": { "type": "string", "enum": ["valid", "expiring_soon", "expired"] },
+        "insuranceProvider": { "type": "string", "maxLength": 120 },
+        "insuranceStatus": { "type": "string", "enum": ["valid", "expiring_soon", "expired"] },
+        "verificationStatus": { "type": "string", "enum": ["pending", "verified", "blocked"] }
+      },
+      "required": ["id", "fleetNumber", "plate", "status", "capacity"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Enrolled student with route assignment, journey state, and guardian PIN.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "schoolId": { "type": "number" },
+        "routeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "stopName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "stopIndex": { "type": "number" },
+        "shift": { "type": "string", "enum": ["morning", "afternoon", "both"] },
+        "enrollmentStatus": { "type": "string", "enum": ["active", "pending_approval", "suspended"] },
+        "currentJourneyState": {
+          "type": "string",
+          "enum": ["expected", "present", "absent", "boarded", "in_transit", "at_destination", "handover_pending", "handed_over", "verification_failed"]
+        },
+        "pinPolicy": { "type": "string", "enum": ["boarding", "dropoff", "both"] },
+        "guardianUid": { "type": "string", "maxLength": 128 },
+        "guardianName": { "type": "string", "maxLength": 140 },
+        "guardianPhone": { "type": "string", "maxLength": 40 },
+        "guardianEmail": { "type": "string", "maxLength": 160 },
+        "handoverPin": { "type": "string", "maxLength": 8 }
+      },
+      "required": ["id", "fullName", "schoolId", "routeCode", "stopName", "enrollmentStatus", "currentJourneyState"]
+    },
+    "Route": {
+      "title": "Route",
+      "description": "School bus route definition with stops and polyline coordinates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "code": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "corridor": { "type": "string", "maxLength": 200 },
+        "schoolId": { "type": "number" },
+        "active": { "type": "boolean" },
+        "pathCoordinates": { "type": "array" },
+        "stops": { "type": "array" }
+      },
+      "required": ["id", "code", "name", "active"]
+    },
+    "Trip": {
+      "title": "Trip",
+      "description": "Active or scheduled school bus trip with live GPS telemetry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "tripCode": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "routeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "routeName": { "type": "string", "maxLength": 140 },
+        "legType": { "type": "string", "enum": ["morning", "afternoon"] },
+        "serviceDate": { "type": "string", "maxLength": 20 },
+        "schoolId": { "type": "number" },
+        "vehicleId": { "type": "number" },
+        "driverId": { "type": "number" },
+        "state": {
+          "type": "string",
+          "enum": ["scheduled", "driver_checked_in", "in_progress", "at_stop", "boarding", "at_school", "return_in_progress", "handover_pending", "completed", "delayed", "cancelled", "incident"]
+        },
+        "lastLat": { "type": "string", "maxLength": 32 },
+        "lastLng": { "type": "string", "maxLength": 32 },
+        "lastLocationAt": { "type": "string", "maxLength": 64 },
+        "gpsStatus": { "type": "string", "enum": ["live", "stale", "unavailable"] },
+        "emptyBusSweepVerified": { "type": "boolean" },
+        "delayReason": { "type": "string", "maxLength": 80 },
+        "delayNote": { "type": "string", "maxLength": 400 }
+      },
+      "required": ["id", "tripCode", "routeCode", "state", "gpsStatus"]
+    },
+    "AttendanceEvent": {
+      "title": "AttendanceEvent",
+      "description": "Append-only student boarding/dropoff/absence attendance log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "eventId": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "tripId": { "type": "number" },
+        "studentId": { "type": "number" },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "eventType": { "type": "string", "maxLength": 40 },
+        "pinPhase": { "type": "string", "maxLength": 20 },
+        "verificationResult": { "type": "string", "maxLength": 30 },
+        "occurredAt": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 400 }
+      },
+      "required": ["id", "eventId", "studentId", "eventType", "occurredAt"]
+    },
+    "Incident": {
+      "title": "Incident",
+      "description": "Safety alert, breakdown, delay, or SOS incident report.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "tripId": { "type": "number" },
+        "schoolId": { "type": "number" },
+        "busNumber": { "type": "number" },
+        "routeCode": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "maxLength": 40 },
+        "severity": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+        "description": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "reporterName": { "type": "string", "maxLength": 120 },
+        "reporterRole": { "type": "string", "maxLength": 40 },
+        "reporterUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["new", "acknowledged", "assigned", "in_progress", "resolved", "closed"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "category", "severity", "description", "status", "createdAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Monthly transport invoice / Multicaixa Express payment reference.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "invoiceNumber": { "type": "string", "minLength": 3, "maxLength": 60 },
+        "schoolId": { "type": "number" },
+        "guardianUid": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "number" },
+        "studentName": { "type": "string", "maxLength": 140 },
+        "guardianName": { "type": "string", "maxLength": 140 },
+        "payerType": { "type": "string", "enum": ["school", "guardian"] },
+        "amountAoa": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "initiated", "pending_provider", "confirmed", "failed", "refunded"] },
+        "paymentMethod": { "type": "string", "maxLength": 60 },
+        "paymentEntity": { "type": "string", "maxLength": 20 },
+        "paymentReferencePin": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "invoiceNumber", "amountAoa", "status", "createdAt"]
+    },
+    "TransportChangeRequest": {
+      "title": "TransportChangeRequest",
+      "description": "School portal request to add/modify students, stops, or schedules.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "schoolId": { "type": "number" },
+        "requestedByUid": { "type": "string", "maxLength": 128 },
+        "requestedByName": { "type": "string", "maxLength": 120 },
+        "requestType": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "details": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "under_review", "approved", "rejected"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "schoolId", "requestedByUid", "requestType", "title", "details", "status", "createdAt"]
+    },
+    "RouteSchedule": {
+      "title": "RouteSchedule",
+      "description": "Recurring weekly schedule tying school, route, bus, and driver.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "schoolId": { "type": "number" },
+        "vehicleId": { "type": "number" },
+        "driverId": { "type": "number" },
+        "routeCode": { "type": "string", "maxLength": 32 },
+        "routeName": { "type": "string", "maxLength": 140 },
+        "daysOfWeek": { "type": "string", "maxLength": 64 },
+        "shiftType": { "type": "string", "enum": ["morning", "afternoon"] },
+        "departureTime": { "type": "string", "maxLength": 10 },
+        "arrivalTime": { "type": "string", "maxLength": 10 },
+        "active": { "type": "boolean" }
+      },
+      "required": ["id", "schoolId", "routeCode", "shiftType", "departureTime", "arrivalTime", "active"]
+    },
+    "PricingConfig": {
+      "title": "PricingConfig",
+      "description": "Publicly readable pricing configuration for Angola AOA rates.",
+      "type": "object",
+      "properties": {
+        "studentMonthlyFeeAoa": { "type": "number" },
+        "driverMonthlyFeeAoa": { "type": "number" },
+        "schoolBusSingleShiftAoa": { "type": "number" },
+        "schoolBusDoubleShiftAoa": { "type": "number" },
+        "ivaPercent": { "type": "number" },
+        "companyName": { "type": "string", "maxLength": 160 },
+        "companyNif": { "type": "string", "maxLength": 40 },
+        "companyAddress": { "type": "string", "maxLength": 200 },
+        "multicaixaEntityCode": { "type": "string", "maxLength": 20 }
+      },
+      "required": ["studentMonthlyFeeAoa", "driverMonthlyFeeAoa", "ivaPercent", "companyName"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification delivered to a specific user UID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 600 },
+        "readAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "userUid", "type", "title", "body", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative audit trail record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorRole": { "type": "string", "maxLength": 64 },
+        "action": { "type": "string", "maxLength": 100 },
+        "targetEntity": { "type": "string", "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 100 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "actorUid", "actorRole", "action", "targetEntity", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles keyed by Firebase Auth UID (PII restricted to owner or admin)."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Trusted admin allowlist markers."
+    },
+    "/pricing_configs/{configId}": {
+      "schema": { "$ref": "#/entities/PricingConfig" },
+      "description": "Public pricing configuration (read-only for public, admin-writable)."
+    },
+    "/schools/{schoolId}": {
+      "schema": { "$ref": "#/entities/School" },
+      "description": "Partner schools."
+    },
+    "/contract_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/ContractRequest" },
+      "description": "Public school onboarding requests."
+    },
+    "/contracts/{contractId}": {
+      "schema": { "$ref": "#/entities/Contract" },
+      "description": "Active and historical school contracts."
+    },
+    "/vehicle_owners/{ownerId}": {
+      "schema": { "$ref": "#/entities/VehicleOwner" },
+      "description": "Fleet vehicle owners."
+    },
+    "/drivers/{driverId}": {
+      "schema": { "$ref": "#/entities/Driver" },
+      "description": "Assigned bus drivers."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "School bus fleet vehicles."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Enrolled students and handover PIN state."
+    },
+    "/routes/{routeId}": {
+      "schema": { "$ref": "#/entities/Route" },
+      "description": "Luanda school bus routes and stops."
+    },
+    "/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/Trip" },
+      "description": "Active and scheduled trips with live GPS coordinates."
+    },
+    "/attendance_events/{eventId}": {
+      "schema": { "$ref": "#/entities/AttendanceEvent" },
+      "description": "Append-only boarding and drop-off attendance events."
+    },
+    "/incidents/{incidentId}": {
+      "schema": { "$ref": "#/entities/Incident" },
+      "description": "SOS alerts, delays, and breakdown incidents."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Multicaixa Express invoices and payment intents."
+    },
+    "/transport_change_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/TransportChangeRequest" },
+      "description": "School portal change requests."
+    },
+    "/route_schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/RouteSchedule" },
+      "description": "Recurring weekly route schedules."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Per-user in-app notifications."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable admin audit trail."
+    },
+    "/meta/{docId}": {
+      "schema": { "type": "object", "title": "MetaDoc", "description": "Seed flag sentinel document.", "properties": { "seeded": { "type": "boolean" } } },
+      "description": "One-time staging seed sentinel document."
+    }
+  }
+}

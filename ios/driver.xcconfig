@@ -1,0 +1,3 @@
+MOBUSS_BUNDLE_ID = ao.mobus.driver
+PRODUCT_BUNDLE_IDENTIFIER = ao.mobus.driver
+MOBUSS_DISPLAY_NAME = MôBus Motorista
