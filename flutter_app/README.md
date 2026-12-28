@@ -50,25 +50,48 @@ Complete Flutter source code wired to the **exact same Firebase project and Clou
    - Enable **Email/Password** authentication (no Google Sign-In / Gmail required).
    - Add your initial users in **Authentication → Users** (e.g. `admin@mobus.com` — typing `admin` at login maps automatically to `admin@mobus.com` — plus school admin, driver, parent).
    - To grant Super Admin access, create a document in Firestore at `admins/<USER_UID>` with fields `{ "uid": "<USER_UID>", "role": "mobuss_super_admin", "grantedAt": "<ISO_DATE>" }`.
-7. Run or build:
+7. Run or build **separate APKs for Client & Driver**:
    ```bash
-   # Run on connected Android device or emulator
-   flutter run
+   # MôBus Cliente APK (Parents & Vehicle Owners)
+   flutter build apk --release -t lib/main_client.dart
 
-   # Build release APK for Android (sideload / direct install)
-   flutter build apk --release
+   # MôBus Motorista APK (Drivers)
+   flutter build apk --release -t lib/main_driver.dart
 
-   # Build App Bundle for Google Play Store
-   flutter build appbundle --release
+   # Run either target in the Android emulator / device
+   flutter run -t lib/main_client.dart
+   flutter run -t lib/main_driver.dart
 
-   # Build iOS release (requires macOS + Xcode)
-   flutter build ipa --release
-
-   # Run Admin / School Portal in Chrome
+   # Run unified Admin / School Portal in Chrome
    flutter run -d chrome
    ```
-   Your finished APK will be generated at:
-   `build/app/outputs/flutter-apk/app-release.apk`
+   **Optional — distinct app names & package IDs (so both install side-by-side):**
+   Add `productFlavors` inside `android { ... }` in `android/app/build.gradle.kts`:
+   ```kotlin
+   flavorDimensions += "app"
+   productFlavors {
+       create("client") {
+           dimension = "app"
+           applicationId = "ao.mobus.client"
+           resValue("string", "app_name", "MôBus Cliente")
+       }
+       create("driver") {
+           dimension = "app"
+           applicationId = "ao.mobus.driver"
+           resValue("string", "app_name", "MôBus Motorista")
+       }
+   }
+   ```
+   And change `android:label="MôBus"` in `android/app/src/main/AndroidManifest.xml` to `android:label="@string/app_name"`. Then build with:
+   ```bash
+   flutter build apk --release --flavor client -t lib/main_client.dart
+   flutter build apk --release --flavor driver -t lib/main_driver.dart
+   ```
+   Outputs:
+   - `build/app/outputs/flutter-apk/app-client-release.apk` (`ao.mobus.client`)
+   - `build/app/outputs/flutter-apk/app-driver-release.apk` (`ao.mobus.driver`)
+
+   *(For Google Play, replace `apk` with `appbundle`; for iOS on macOS, use `flutter build ipa --release -t lib/main_client.dart` or `lib/main_driver.dart`.)*
 
 ## Production Launch Checklist
 - **Firebase Authentication:** Keep **Email/Password** enabled. Create accounts for your Super Admin, School Admins, Drivers, and Parents (bare usernames like `admin` automatically map to `<username>@mobus.com`).

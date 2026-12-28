@@ -91,7 +91,7 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
                 const SizedBox(height: 8),
                 if (routes.isNotEmpty)
                   DropdownButtonFormField<String>(
-                    value: selectedRoute,
+                    initialValue: selectedRoute,
                     decoration: const InputDecoration(labelText: 'Rota'),
                     items: routes
                         .map((r) => DropdownMenuItem(
@@ -469,7 +469,7 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
                 const SizedBox(height: 8),
                 if (routes.isNotEmpty)
                   DropdownButtonFormField<String>(
-                    value: selectedRoute,
+                    initialValue: selectedRoute,
                     decoration: const InputDecoration(labelText: 'Rota'),
                     items: routes
                         .map((r) => DropdownMenuItem(
@@ -484,7 +484,7 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
                   ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<int?>(
-                  value: selectedDriverId,
+                  initialValue: selectedDriverId,
                   decoration:
                       const InputDecoration(labelText: 'Motorista atribuído'),
                   items: [
@@ -594,7 +594,7 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
             children: [
               if (routes.isNotEmpty)
                 DropdownButtonFormField<String>(
-                  value: selectedRoute,
+                  initialValue: selectedRoute,
                   decoration: const InputDecoration(labelText: 'Rota'),
                   items: routes
                       .map((r) => DropdownMenuItem(
@@ -609,7 +609,7 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
                 ),
               const SizedBox(height: 10),
               DropdownButtonFormField<int?>(
-                value: selectedDriverId,
+                initialValue: selectedDriverId,
                 decoration: const InputDecoration(labelText: 'Motorista'),
                 items: [
                   const DropdownMenuItem<int?>(
@@ -701,7 +701,7 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
               children: [
                 if (routes.isNotEmpty)
                   DropdownButtonFormField<String>(
-                    value: selectedRoute,
+                    initialValue: selectedRoute,
                     decoration: const InputDecoration(labelText: 'Rota'),
                     items: routes
                         .map((r) => DropdownMenuItem(
@@ -716,7 +716,7 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
                   ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
-                  value: shiftType,
+                  initialValue: shiftType,
                   decoration: const InputDecoration(labelText: 'Turno'),
                   items: const [
                     DropdownMenuItem(value: 'morning', child: Text('Manhã')),
@@ -783,7 +783,7 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<int?>(
-                  value: selectedVehicleId,
+                  initialValue: selectedVehicleId,
                   decoration: const InputDecoration(labelText: 'Viatura'),
                   items: [
                     const DropdownMenuItem<int?>(
@@ -799,7 +799,7 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<int?>(
-                  value: selectedDriverId,
+                  initialValue: selectedDriverId,
                   decoration: const InputDecoration(labelText: 'Motorista'),
                   items: [
                     const DropdownMenuItem<int?>(
@@ -887,7 +887,7 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 DropdownButtonFormField<String>(
-                  value: reqType,
+                  initialValue: reqType,
                   decoration: const InputDecoration(labelText: 'Tipo de pedido'),
                   items: const [
                     DropdownMenuItem(
@@ -1190,7 +1190,8 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
               children: [
                 if (canSwitchSchool && schools.length > 1) ...[
                   DropdownButtonFormField<int>(
-                    value: schoolId,
+                    key: ValueKey<int>(schoolId),
+                    initialValue: schoolId,
                     decoration: const InputDecoration(
                       labelText: 'Escola ativa',
                       border: OutlineInputBorder(),
@@ -2050,7 +2051,7 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
                             children: [
                               Switch(
                                 value: sch.active,
-                                activeColor: MobusColors.red,
+                                activeThumbColor: MobusColors.red,
                                 onChanged: (val) async {
                                   try {
                                     await service.toggleRouteScheduleActive(

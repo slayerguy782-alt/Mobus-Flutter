@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../app_target.dart';
 import '../services/firebase_service.dart';
 import '../theme/mobus_theme.dart';
 
 class AuthGateScreen extends StatefulWidget {
-  const AuthGateScreen({super.key});
+  const AuthGateScreen({
+    super.key,
+    this.target = MobusAppTarget.unified,
+  });
+
+  final MobusAppTarget target;
 
   @override
   State<AuthGateScreen> createState() => _AuthGateScreenState();
@@ -103,21 +109,21 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                               color: Colors.white, size: 28),
                         ),
                         const SizedBox(width: 14),
-                        const Expanded(
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'MôBus',
-                                style: TextStyle(
+                                widget.target.appTitle,
+                                style: const TextStyle(
                                   color: Colors.white,
-                                  fontSize: 24,
+                                  fontSize: 22,
                                   fontWeight: FontWeight.w900,
                                 ),
                               ),
                               Text(
-                                'Transporte Escolar Inteligente · Luanda',
-                                style: TextStyle(
+                                widget.target.authSubtitle,
+                                style: const TextStyle(
                                     color: Colors.white60, fontSize: 12),
                               ),
                             ],
@@ -148,7 +154,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                       keyboardType: TextInputType.text,
                       style: const TextStyle(color: Colors.white),
                       decoration: InputDecoration(
-                        labelText: 'Utilizador ou e-mail (ex: admin)',
+                        labelText: widget.target.loginHintLabel,
                         prefixIcon: const Icon(Icons.mail_outline),
                         filled: true,
                         fillColor: MobusColors.cardDark,

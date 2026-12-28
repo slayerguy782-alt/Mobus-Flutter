@@ -437,7 +437,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
-                  value: status,
+                  initialValue: status,
                   decoration: const InputDecoration(labelText: 'Estado'),
                   items: const [
                     DropdownMenuItem(value: 'active', child: Text('Ativa')),
@@ -536,7 +536,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                     style: const TextStyle(fontSize: 12, color: Colors.grey)),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  value: roles.any((r) => r.$1 == selectedRole)
+                  initialValue: roles.any((r) => r.$1 == selectedRole)
                       ? selectedRole
                       : 'parent_guardian',
                   decoration: const InputDecoration(labelText: 'Papel'),
@@ -554,7 +554,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                 if (schools.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   DropdownButtonFormField<int?>(
-                    value: schools.any((s) => s.id == selectedSchoolId)
+                    initialValue: schools.any((s) => s.id == selectedSchoolId)
                         ? selectedSchoolId
                         : null,
                     decoration:
@@ -578,7 +578,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Conta ativa'),
                   value: active,
-                  activeColor: MobusColors.ok,
+                  activeThumbColor: MobusColors.ok,
                   onChanged: (v) => setDialog(() => active = v),
                 ),
               ],

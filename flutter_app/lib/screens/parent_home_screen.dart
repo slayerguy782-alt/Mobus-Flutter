@@ -167,16 +167,24 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ...presets.map(
-                  (preset) => RadioListTile<String>(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    value: preset,
-                    groupValue: selected,
-                    title: Text(preset, style: const TextStyle(fontSize: 13)),
-                    onChanged: (v) {
-                      if (v != null) setDialogState(() => selected = v);
-                    },
+                RadioGroup<String>(
+                  groupValue: selected,
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => selected = v);
+                  },
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: presets
+                        .map(
+                          (preset) => RadioListTile<String>(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            value: preset,
+                            title: Text(preset,
+                                style: const TextStyle(fontSize: 13)),
+                          ),
+                        )
+                        .toList(),
                   ),
                 ),
                 if (selected == 'Outro motivo') ...[
