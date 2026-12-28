@@ -40,6 +40,17 @@ jobs:
           channel: 'stable'
           cache: true
 
+      - name: Ensure Android licenses & NDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            if [ ! -d "$SDK_ROOT/ndk/28.2.13676358" ]; then
+              "$SDKMANAGER" "ndk;28.2.13676358" || true
+            fi
+          fi
+
       - name: Generate Android runner & configure MôBus Cliente
         working-directory: flutter_app
         run: |
@@ -51,13 +62,14 @@ jobs:
           for p in [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]:
               if p.exists():
                   txt = p.read_text(encoding="utf-8")
-                  txt = re.sub(r'applicationId\s*=?\s*["\'][^"\']+["\']',
-                               'applicationId = "ao.mobus.client"' if p.suffix == '.kts' else 'applicationId "ao.mobus.client"',
-                               txt, count=1)
-                  txt = re.sub(r'minSdk\s*=\s*(flutter\.minSdkVersion|2[0-2]|1\d)',
-                               'minSdk = 23', txt)
-                  txt = re.sub(r'minSdkVersion\s+(flutter\.minSdkVersion|2[0-2]|1\d)',
-                               'minSdkVersion 23', txt)
+                  txt = re.sub(
+                      r'applicationId\s*=?\s*["\'][^"\']+["\']',
+                      'applicationId = "ao.mobus.client"' if p.suffix == '.kts' else 'applicationId "ao.mobus.client"',
+                      txt,
+                      count=1,
+                  )
+                  txt = re.sub(r'minSdk\s*=\s*(flutter\.minSdkVersion|2[0-2]|1\d)', 'minSdk = 23', txt)
+                  txt = re.sub(r'minSdkVersion\s+(flutter\.minSdkVersion|2[0-2]|1\d)', 'minSdkVersion 23', txt)
                   p.write_text(txt, encoding="utf-8")
                   print(f"Updated {p}")
 
@@ -109,6 +121,17 @@ jobs:
           channel: 'stable'
           cache: true
 
+      - name: Ensure Android licenses & NDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            if [ ! -d "$SDK_ROOT/ndk/28.2.13676358" ]; then
+              "$SDKMANAGER" "ndk;28.2.13676358" || true
+            fi
+          fi
+
       - name: Generate Android runner & configure MôBus Motorista
         working-directory: flutter_app
         run: |
@@ -120,13 +143,14 @@ jobs:
           for p in [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]:
               if p.exists():
                   txt = p.read_text(encoding="utf-8")
-                  txt = re.sub(r'applicationId\s*=?\s*["\'][^"\']+["\']',
-                               'applicationId = "ao.mobus.driver"' if p.suffix == '.kts' else 'applicationId "ao.mobus.driver"',
-                               txt, count=1)
-                  txt = re.sub(r'minSdk\s*=\s*(flutter\.minSdkVersion|2[0-2]|1\d)',
-                               'minSdk = 23', txt)
-                  txt = re.sub(r'minSdkVersion\s+(flutter\.minSdkVersion|2[0-2]|1\d)',
-                               'minSdkVersion 23', txt)
+                  txt = re.sub(
+                      r'applicationId\s*=?\s*["\'][^"\']+["\']',
+                      'applicationId = "ao.mobus.driver"' if p.suffix == '.kts' else 'applicationId "ao.mobus.driver"',
+                      txt,
+                      count=1,
+                  )
+                  txt = re.sub(r'minSdk\s*=\s*(flutter\.minSdkVersion|2[0-2]|1\d)', 'minSdk = 23', txt)
+                  txt = re.sub(r'minSdkVersion\s+(flutter\.minSdkVersion|2[0-2]|1\d)', 'minSdkVersion 23', txt)
                   p.write_text(txt, encoding="utf-8")
                   print(f"Updated {p}")
 
