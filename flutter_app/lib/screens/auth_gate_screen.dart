@@ -4,7 +4,12 @@ import 'package:provider/provider.dart';
 import '../app_target.dart';
 import '../services/firebase_service.dart';
 import '../theme/mobus_theme.dart';
+import '../widgets/urban_facade_backdrop.dart';
+import 'legal_compliance_screen.dart';
 
+/// Exact Flutter replica of `AuthGatePanel` (light rider & dark driver mockups)
+/// using the real MôBus logo PNGs, UrbanFacadeBackdrop, joined white inputs,
+/// and sharp #E00000 CTA button.
 class AuthGateScreen extends StatefulWidget {
   const AuthGateScreen({
     super.key,
@@ -38,7 +43,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
           .read<MobusFirebaseService>()
           .signInWithEmail(_emailCtrl.text, _passCtrl.text);
     } catch (_) {
-      // error shown via authError
+      // error shown via authError banner
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -78,135 +83,338 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
   @override
   Widget build(BuildContext context) {
     final service = context.watch<MobusFirebaseService>();
+    final isDark = widget.target != MobusAppTarget.client;
+    final logoAsset = isDark
+        ? 'assets/images/mobus-logo-dark.png'
+        : 'assets/images/mobus-logo-light.png';
+
     return Scaffold(
-      backgroundColor: MobusColors.bgDark,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Container(
-                padding: const EdgeInsets.all(28),
-                decoration: BoxDecoration(
-                  color: MobusColors.surfaceDark,
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: MobusColors.borderDark),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: MobusColors.red,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: const Icon(Icons.directions_bus_rounded,
-                              color: Colors.white, size: 28),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
+      backgroundColor: isDark ? MobusColors.loginDark : MobusColors.bgLight,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          UrbanFacadeBackdrop(dark: isDark),
+          SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: constraints.maxHeight,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const SizedBox(height: 16),
+
+                      // Centered brand logo + joined stacked white inputs + red CTA
+                      Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 348),
                           child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Text(
-                                widget.target.appTitle,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w900,
+                              const SizedBox(height: 16),
+                              Center(
+                                child: Image.asset(
+                                  logoAsset,
+                                  width: 245,
+                                  fit: BoxFit.contain,
                                 ),
                               ),
-                              Text(
-                                widget.target.authSubtitle,
-                                style: const TextStyle(
-                                    color: Colors.white60, fontSize: 12),
+                              if (widget.target != MobusAppTarget.unified) ...[
+                                const SizedBox(height: 10),
+                                Center(
+                                  child: Text(
+                                    widget.target.authSubtitle.toUpperCase(),
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? Colors.white.withValues(alpha: 0.55)
+                                          : MobusColors.paperInk
+                                              .withValues(alpha: 0.55),
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 1.4,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 44),
+
+                              if (service.authError != null) ...[
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 11,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isDark
+                                        ? const Color(0xFF450A0A)
+                                            .withValues(alpha: 0.8)
+                                        : const Color(0xFFFEF2F2),
+                                    border: Border.all(
+                                      color: isDark
+                                          ? const Color(0xFFEF4444)
+                                              .withValues(alpha: 0.5)
+                                          : const Color(0xFFFECACA),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    service.authError!,
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? const Color(0xFFFEE2E2)
+                                          : const Color(0xFF991B1B),
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                              ],
+
+                              // Joined stacked white inputs matching AuthGatePanel.tsx
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  border: isDark
+                                      ? null
+                                      : Border.all(
+                                          color: MobusColors.line
+                                              .withValues(alpha: 0.9),
+                                        ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(
+                                        alpha: isDark ? 0.25 : 0.05,
+                                      ),
+                                      blurRadius: isDark ? 12 : 10,
+                                      offset: const Offset(0, 3),
+                                    ),
+                                  ],
+                                ),
+                                child: Column(
+                                  children: [
+                                    SizedBox(
+                                      height: 52,
+                                      child: Row(
+                                        children: [
+                                          const SizedBox(width: 14),
+                                          const Icon(
+                                            Icons.person_outline_rounded,
+                                            size: 18,
+                                            color: Color(0xFFA1A1AA),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: TextField(
+                                              controller: _emailCtrl,
+                                              keyboardType: TextInputType.text,
+                                              textInputAction:
+                                                  TextInputAction.next,
+                                              style: const TextStyle(
+                                                color: Color(0xFF171717),
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                              decoration: InputDecoration(
+                                                hintText: widget
+                                                    .target.loginHintLabel,
+                                                hintStyle: const TextStyle(
+                                                  color: Color(0xFFA1A1AA),
+                                                  fontSize: 14,
+                                                ),
+                                                filled: false,
+                                                border: InputBorder.none,
+                                                enabledBorder: InputBorder.none,
+                                                focusedBorder: InputBorder.none,
+                                                contentPadding:
+                                                    const EdgeInsets.symmetric(
+                                                  vertical: 14,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                        ],
+                                      ),
+                                    ),
+                                    const Divider(
+                                      height: 1,
+                                      thickness: 1,
+                                      color: MobusColors.line,
+                                    ),
+                                    SizedBox(
+                                      height: 52,
+                                      child: Row(
+                                        children: [
+                                          const SizedBox(width: 14),
+                                          const Icon(
+                                            Icons.lock_outline_rounded,
+                                            size: 18,
+                                            color: Color(0xFFA1A1AA),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: TextField(
+                                              controller: _passCtrl,
+                                              obscureText: _obscure,
+                                              textInputAction:
+                                                  TextInputAction.done,
+                                              onSubmitted: (_) => _emailLogin(),
+                                              style: const TextStyle(
+                                                color: Color(0xFF171717),
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                              decoration: const InputDecoration(
+                                                hintText: 'Palavra-passe',
+                                                hintStyle: TextStyle(
+                                                  color: Color(0xFFA1A1AA),
+                                                  fontSize: 14,
+                                                ),
+                                                filled: false,
+                                                border: InputBorder.none,
+                                                enabledBorder: InputBorder.none,
+                                                focusedBorder: InputBorder.none,
+                                                contentPadding:
+                                                    EdgeInsets.symmetric(
+                                                  vertical: 14,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          IconButton(
+                                            onPressed: () => setState(
+                                              () => _obscure = !_obscure,
+                                            ),
+                                            icon: Icon(
+                                              _obscure
+                                                  ? Icons.visibility_outlined
+                                                  : Icons
+                                                      .visibility_off_outlined,
+                                              size: 18,
+                                              color: const Color(0xFFA1A1AA),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+
+                              // Sharp bold MôBus Red ENTRAR button
+                              SizedBox(
+                                height: 52,
+                                child: ElevatedButton(
+                                  onPressed: _busy ? null : _emailLogin,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: MobusColors.red,
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shape: const RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.zero,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    _busy ? 'A ENTRAR...' : 'ENTRAR',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 1.8,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+
+                              Center(
+                                child: TextButton(
+                                  onPressed: _busy ? null : _resetPassword,
+                                  child: Text(
+                                    'Esqueceu a palavra-passe?',
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? Colors.white.withValues(alpha: 0.78)
+                                          : const Color(0xFF52525B),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ],
                           ),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 24),
-                    if (service.authError != null) ...[
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.red.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: Colors.redAccent),
-                        ),
-                        child: Text(
-                          service.authError!,
-                          style: const TextStyle(
-                              color: Colors.redAccent, fontSize: 12),
+                      ),
+
+                      // Quiet legal footer
+                      Padding(
+                        padding: const EdgeInsets.only(top: 16, bottom: 18),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            InkWell(
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const LegalComplianceScreen(),
+                                ),
+                              ),
+                              child: Text(
+                                'Privacidade',
+                                style: TextStyle(
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.45)
+                                      : const Color(0xFF71717A),
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
+                              child: Text(
+                                '·',
+                                style: TextStyle(
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.45)
+                                      : const Color(0xFF71717A),
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ),
+                            InkWell(
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const LegalComplianceScreen(
+                                    initialTabIndex: 1,
+                                  ),
+                                ),
+                              ),
+                              child: Text(
+                                'Termos',
+                                style: TextStyle(
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.45)
+                                      : const Color(0xFF71717A),
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 16),
                     ],
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: _emailCtrl,
-                      keyboardType: TextInputType.text,
-                      style: const TextStyle(color: Colors.white),
-                      decoration: InputDecoration(
-                        labelText: widget.target.loginHintLabel,
-                        prefixIcon: const Icon(Icons.mail_outline),
-                        filled: true,
-                        fillColor: MobusColors.cardDark,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _passCtrl,
-                      obscureText: _obscure,
-                      style: const TextStyle(color: Colors.white),
-                      decoration: InputDecoration(
-                        labelText: 'Palavra-passe',
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        suffixIcon: IconButton(
-                          icon: Icon(_obscure
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined),
-                          onPressed: () =>
-                              setState(() => _obscure = !_obscure),
-                        ),
-                        filled: true,
-                        fillColor: MobusColors.cardDark,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    ElevatedButton(
-                      onPressed: _busy ? null : _emailLogin,
-                      child: Text(_busy ? 'A ENTRAR...' : 'ENTRAR'),
-                    ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: _busy ? null : _resetPassword,
-                        child: const Text(
-                          'Esqueci a palavra-passe',
-                          style: TextStyle(color: Colors.white70, fontSize: 12),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }

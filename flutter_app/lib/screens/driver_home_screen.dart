@@ -10,6 +10,7 @@ import '../models/mobus_models.dart';
 import '../services/firebase_service.dart';
 import '../theme/mobus_theme.dart';
 import '../widgets/live_route_map.dart';
+import '../widgets/mobus_bottom_nav.dart';
 import 'legal_compliance_screen.dart';
 
 class DriverHomeScreen extends StatefulWidget {
@@ -687,24 +688,23 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                         ),
                       ),
                     Expanded(child: pages[_tab]),
-                    NavigationBar(
-                      selectedIndex: _tab,
-                      height: 64,
-                      onDestinationSelected: (i) => setState(() => _tab = i),
-                      destinations: const [
-                        NavigationDestination(
-                          icon: Icon(Icons.directions_bus_outlined),
-                          selectedIcon: Icon(Icons.directions_bus_rounded),
+                    MobusBottomNav(
+                      currentIndex: _tab,
+                      onTap: (i) => setState(() => _tab = i),
+                      items: const [
+                        MobusNavItem(
+                          icon: Icons.directions_bus_outlined,
+                          activeIcon: Icons.directions_bus_rounded,
                           label: 'Viagem',
                         ),
-                        NavigationDestination(
-                          icon: Icon(Icons.fact_check_outlined),
-                          selectedIcon: Icon(Icons.fact_check_rounded),
+                        MobusNavItem(
+                          icon: Icons.fact_check_outlined,
+                          activeIcon: Icons.fact_check_rounded,
                           label: 'Manifesto',
                         ),
-                        NavigationDestination(
-                          icon: Icon(Icons.warning_amber_outlined),
-                          selectedIcon: Icon(Icons.warning_amber_rounded),
+                        MobusNavItem(
+                          icon: Icons.warning_amber_outlined,
+                          activeIcon: Icons.warning_amber_rounded,
                           label: 'Ocorrências',
                         ),
                       ],
@@ -878,6 +878,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           trips: trips,
           focusRouteCode: trip.routeCode,
           filterBusesToRoute: true,
+          darkMode: true,
           height: 240,
         ),
         if (activeRoute != null && activeRoute.stops.isNotEmpty) ...[

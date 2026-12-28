@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../app_target.dart';
 import '../services/firebase_service.dart';
 import '../theme/mobus_theme.dart';
+import '../widgets/mobus_bottom_nav.dart';
 import 'admin_panel_screen.dart';
 import 'driver_home_screen.dart';
 import 'owner_home_screen.dart';
@@ -49,22 +50,20 @@ class _HomeShellState extends State<HomeShell> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: MobusColors.red.withValues(alpha: 0.15),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(icon, size: 36, color: MobusColors.red),
+                    Image.asset(
+                      'assets/images/mobus-logo-dark.png',
+                      width: 140,
+                      fit: BoxFit.contain,
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 20),
+                    Icon(icon, size: 32, color: MobusColors.red),
+                    const SizedBox(height: 12),
                     Text(
                       title,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
+                      style: MobusTheme.display(
+                        size: 18,
                         color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -74,13 +73,13 @@ class _HomeShellState extends State<HomeShell> {
                       style: const TextStyle(
                         color: Colors.white70,
                         fontSize: 13,
-                        height: 1.4,
+                        height: 1.45,
                       ),
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 22),
                     ElevatedButton.icon(
                       onPressed: () => service.signOut(),
-                      icon: const Icon(Icons.logout_rounded),
+                      icon: const Icon(Icons.logout_rounded, size: 18),
                       label: const Text('Terminar Sessão'),
                     ),
                   ],
@@ -197,67 +196,214 @@ class _HomeShellState extends State<HomeShell> {
     }
 
     final safeIndex = _index >= tabs.length ? 0 : _index;
+    final shortName = profile.fullName.trim().split(RegExp(r'\s+')).take(2).join(' ');
+    final isDriverMode = widget.target == MobusAppTarget.driver ||
+        tabs[safeIndex].label == 'Motorista';
 
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: MobusColors.surfaceDark,
-        foregroundColor: Colors.white,
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: MobusColors.red,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Icon(Icons.directions_bus_rounded,
-                  size: 18, color: Colors.white),
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(58),
+        child: Container(
+          decoration: BoxDecoration(
+            color: MobusColors.bgDark,
+            border: Border(
+              bottom: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                widget.target == MobusAppTarget.unified
-                    ? 'MôBus · ${tabs[safeIndex].label}'
-                    : widget.target.appTitle,
-                style:
-                    const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-                overflow: TextOverflow.ellipsis,
+          ),
+          child: SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Row(
+                children: [
+                  // Real MôBus logo icon matching NativeMobileApp.tsx header
+                  Container(
+                    width: 34,
+                    height: 34,
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: Colors.black,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.15),
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.asset(
+                        'assets/images/mobus-logo-1024.png',
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'MôBus',
+                              style: MobusTheme.display(
+                                size: 15,
+                                weight: FontWeight.w800,
+                                color: Colors.white,
+                                height: 1.0,
+                              ),
+                            ),
+                            if (isDriverMode) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.10),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Text(
+                                  'NOTURNO',
+                                  style: TextStyle(
+                                    color: Color(0xFFD4D4D8),
+                                    fontSize: 8,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: 0.8,
+                                  ),
+                                ),
+                              ),
+                            ] else if (widget.target ==
+                                MobusAppTarget.client) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: MobusColors.red.withValues(alpha: 0.2),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Text(
+                                  'CLIENTE',
+                                  style: TextStyle(
+                                    color: Color(0xFFFF6B6B),
+                                    fontSize: 8,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: 0.8,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF10B981),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                '${tabs[safeIndex].label} · Luanda',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: MobusColors.dim,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Profile pill badge matching NativeMobileApp.tsx
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF27272A).withValues(alpha: 0.9),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.10),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          tabs[safeIndex].icon,
+                          size: 13,
+                          color: MobusColors.red,
+                        ),
+                        const SizedBox(width: 5),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 96),
+                          child: Text(
+                            shortName.isEmpty ? 'Utilizador' : shortName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+
+                  // Compact sign-out button
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => service.signOut(),
+                    child: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF27272A).withValues(alpha: 0.9),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.10),
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.logout_rounded,
+                        size: 15,
+                        color: Colors.redAccent,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
+          ),
         ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: Center(
-              child: Text(
-                profile.fullName,
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
-              ),
-            ),
-          ),
-          IconButton(
-            tooltip: 'Terminar Sessão',
-            icon: const Icon(Icons.logout_rounded, color: Colors.redAccent),
-            onPressed: () => service.signOut(),
-          ),
-        ],
       ),
       body: tabs[safeIndex].page,
       bottomNavigationBar: tabs.length > 1
-          ? NavigationBar(
-              selectedIndex: safeIndex,
-              backgroundColor: MobusColors.surfaceDark,
-              indicatorColor: MobusColors.red.withValues(alpha: 0.2),
-              onDestinationSelected: (i) => setState(() => _index = i),
-              destinations: tabs
-                  .map(
-                    (t) => NavigationDestination(
-                      icon: Icon(t.icon, color: Colors.white70),
-                      selectedIcon: Icon(t.icon, color: MobusColors.red),
-                      label: t.label,
-                    ),
-                  )
+          ? MobusBottomNav(
+              currentIndex: safeIndex,
+              onTap: (i) => setState(() => _index = i),
+              items: tabs
+                  .map((t) => MobusNavItem(label: t.label, icon: t.icon))
                   .toList(),
             )
           : null,

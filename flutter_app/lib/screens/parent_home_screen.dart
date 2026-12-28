@@ -7,6 +7,7 @@ import '../models/mobus_models.dart';
 import '../services/firebase_service.dart';
 import '../theme/mobus_theme.dart';
 import '../widgets/live_route_map.dart';
+import '../widgets/mobus_bottom_nav.dart';
 import 'legal_compliance_screen.dart';
 
 class ParentHomeScreen extends StatefulWidget {
@@ -441,48 +442,34 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
                         return Column(
                           children: [
                             Expanded(child: pages[_tab]),
-                            NavigationBar(
-                              selectedIndex: _tab,
-                              height: 64,
-                              labelBehavior:
-                                  NavigationDestinationLabelBehavior.alwaysShow,
-                              onDestinationSelected: (i) =>
-                                  setState(() => _tab = i),
-                              destinations: [
-                                const NavigationDestination(
-                                  icon: Icon(Icons.map_outlined),
-                                  selectedIcon: Icon(Icons.map_rounded),
-                                  label: 'Mapa',
+                            MobusBottomNav(
+                              currentIndex: _tab,
+                              onTap: (i) => setState(() => _tab = i),
+                              items: [
+                                const MobusNavItem(
+                                  icon: Icons.map_outlined,
+                                  activeIcon: Icons.map_rounded,
+                                  label: 'Acompanhar',
                                 ),
-                                const NavigationDestination(
-                                  icon: Icon(Icons.child_care_outlined),
-                                  selectedIcon: Icon(Icons.child_care_rounded),
-                                  label: 'Educandos',
+                                const MobusNavItem(
+                                  icon: Icons.shield_outlined,
+                                  activeIcon: Icons.shield_rounded,
+                                  label: 'PIN Seguro',
                                 ),
-                                const NavigationDestination(
-                                  icon: Icon(Icons.receipt_long_outlined),
-                                  selectedIcon:
-                                      Icon(Icons.receipt_long_rounded),
-                                  label: 'Pagamentos',
+                                const MobusNavItem(
+                                  icon: Icons.credit_card_outlined,
+                                  activeIcon: Icons.credit_card_rounded,
+                                  label: 'Mensalidade',
                                 ),
-                                NavigationDestination(
-                                  icon: Badge(
-                                    isLabelVisible: unreadCount > 0,
-                                    label: Text('$unreadCount'),
-                                    child: const Icon(
-                                        Icons.notifications_outlined),
-                                  ),
-                                  selectedIcon: Badge(
-                                    isLabelVisible: unreadCount > 0,
-                                    label: Text('$unreadCount'),
-                                    child: const Icon(
-                                        Icons.notifications_rounded),
-                                  ),
+                                MobusNavItem(
+                                  icon: Icons.notifications_outlined,
+                                  activeIcon: Icons.notifications_rounded,
                                   label: 'Alertas',
+                                  badgeCount: unreadCount,
                                 ),
-                                const NavigationDestination(
-                                  icon: Icon(Icons.person_outline_rounded),
-                                  selectedIcon: Icon(Icons.person_rounded),
+                                const MobusNavItem(
+                                  icon: Icons.person_outline_rounded,
+                                  activeIcon: Icons.person_rounded,
                                   label: 'Perfil',
                                 ),
                               ],

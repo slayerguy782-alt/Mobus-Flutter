@@ -5,12 +5,21 @@ import 'package:latlong2/latlong.dart';
 import '../models/mobus_models.dart';
 import '../theme/mobus_theme.dart';
 
+/// Dark map color filter matching `.mobuss-map-dark` from `src/index.css`.
+const ColorFilter _darkMapColorFilter = ColorFilter.matrix(<double>[
+  -0.78, 0, 0, 0, 210,
+  0, -0.78, 0, 0, 214,
+  0, 0, -0.72, 0, 224,
+  0, 0, 0, 1, 0,
+]);
+
 class LiveRouteMap extends StatefulWidget {
   final List<RouteModel> routes;
   final List<TripModel> trips;
   final String? focusRouteCode;
   final String? highlightStopName;
   final bool filterBusesToRoute;
+  final bool darkMode;
   final double height;
 
   const LiveRouteMap({
@@ -20,6 +29,7 @@ class LiveRouteMap extends StatefulWidget {
     this.focusRouteCode,
     this.highlightStopName,
     this.filterBusesToRoute = false,
+    this.darkMode = false,
     this.height = 260,
   });
 
@@ -31,7 +41,8 @@ class _LiveRouteMapState extends State<LiveRouteMap> {
   final MapController _mapController = MapController();
   late final String _recenterHeroTag = 'recenter_${identityHashCode(this)}';
 
-  LatLng _computeCenter(List<RouteModel> displayRoutes, List<TripModel> displayTrips) {
+  LatLng _computeCenter(
+      List<RouteModel> displayRoutes, List<TripModel> displayTrips) {
     final liveBus = displayTrips.where((t) => t.position != null).toList();
     if (widget.filterBusesToRoute && liveBus.isNotEmpty) {
       return liveBus.first.position!;
@@ -83,8 +94,8 @@ class _LiveRouteMapState extends State<LiveRouteMap> {
         stopMarkers.add(
           Marker(
             point: stop.point,
-            width: isMine ? 34 : 24,
-            height: isMine ? 34 : 24,
+            width: isMine ? 34 : 20,
+            height: isMine ? 34 : 20,
             child: Tooltip(
               message: isMine
                   ? 'Paragem do aluno: ${stop.name} (${stop.scheduledTime})'
@@ -97,15 +108,13 @@ class _LiveRouteMapState extends State<LiveRouteMap> {
                     color: isMine ? Colors.white : MobusColors.red,
                     width: 3,
                   ),
-                  boxShadow: isMine
-                      ? const [
-                          BoxShadow(
-                            color: Colors.black38,
-                            blurRadius: 6,
-                            offset: Offset(0, 2),
-                          ),
-                        ]
-                      : null,
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Colors.black26,
+                      blurRadius: 6,
+                      offset: Offset(0, 2),
+                    ),
+                  ],
                 ),
                 child: isMine
                     ? const Icon(Icons.person_pin_circle_rounded,
@@ -118,45 +127,54 @@ class _LiveRouteMapState extends State<LiveRouteMap> {
       }
     }
 
+    // Matches `.tg-bus` from src/index.css (MôBus Red circle with crisp white border)
     final busMarkers = displayTrips.where((t) => t.position != null).map((t) {
-      final badgeColor = t.isDelayed
-          ? MobusColors.warn
-          : t.isGpsLive
-              ? MobusColors.ok
-              : MobusColors.bgDark;
+      final busColor = t.isDelayed ? MobusColors.warn : MobusColors.red;
       return Marker(
         point: t.position!,
-        width: 48,
-        height: 48,
+        width: 42,
+        height: 42,
         child: Tooltip(
           message: '${t.routeCode} · ${t.stateLabel}',
           child: Container(
             decoration: BoxDecoration(
-              color: MobusColors.bgDark,
+              color: busColor,
               shape: BoxShape.circle,
-              border: Border.all(color: badgeColor, width: 3),
+              border: Border.all(color: Colors.white, width: 3),
               boxShadow: const [
                 BoxShadow(
                   color: Colors.black45,
-                  blurRadius: 10,
-                  offset: Offset(0, 3),
+                  blurRadius: 12,
+                  offset: Offset(0, 4),
                 ),
               ],
             ),
             child: const Icon(
               Icons.directions_bus_rounded,
               color: Colors.white,
-              size: 22,
+              size: 20,
             ),
           ),
         ),
       );
     }).toList();
 
+    final tileLayer = TileLayer(
+      urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      userAgentPackageName: 'ao.mobus.app',
+    );
+
     return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: SizedBox(
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
         height: widget.height,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color:
+                widget.darkMode ? MobusColors.borderDark : MobusColors.line,
+          ),
+        ),
         child: Stack(
           children: [
             FlutterMap(
@@ -166,11 +184,12 @@ class _LiveRouteMapState extends State<LiveRouteMap> {
                 initialZoom: 12.8,
               ),
               children: [
-                TileLayer(
-                  urlTemplate:
-                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'ao.mobus.app',
-                ),
+                widget.darkMode
+                    ? ColorFiltered(
+                        colorFilter: _darkMapColorFilter,
+                        child: tileLayer,
+                      )
+                    : tileLayer,
                 if (polylines.isNotEmpty) PolylineLayer(polylines: polylines),
                 MarkerLayer(markers: [...stopMarkers, ...busMarkers]),
               ],
@@ -180,8 +199,9 @@ class _LiveRouteMapState extends State<LiveRouteMap> {
               bottom: 10,
               child: FloatingActionButton.small(
                 heroTag: _recenterHeroTag,
-                backgroundColor: MobusColors.bgDark.withValues(alpha: 0.9),
+                backgroundColor: MobusColors.bgDark.withValues(alpha: 0.92),
                 foregroundColor: Colors.white,
+                elevation: 3,
                 tooltip: 'Centrar mapa',
                 onPressed: () {
                   _mapController.move(defaultCenter, 13.2);
@@ -197,17 +217,34 @@ class _LiveRouteMapState extends State<LiveRouteMap> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
-                    color: MobusColors.bgDark.withValues(alpha: 0.88),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    focus,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 11,
-                      letterSpacing: 0.5,
+                    color: MobusColors.bgDark.withValues(alpha: 0.92),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.14),
                     ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(
+                          color: MobusColors.red,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        focus,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 11,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

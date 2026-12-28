@@ -36,9 +36,10 @@ Complete Flutter source code wired to the **exact same Firebase project and Clou
    flutter create . --org ao.mobus --project-name mobus_app
    ```
    *(This preserves `lib/` and `pubspec.yaml` while generating Android/iOS/Web build wrappers.)*
-4. Install packages:
+4. Install packages and generate the real **MôBus** Android/iOS launcher icon:
    ```bash
    flutter pub get
+   dart run flutter_launcher_icons
    ```
 5. Connect your Firebase Android/iOS apps (adds `google-services.json`, `GoogleService-Info.plist`, and updates `lib/firebase_options.dart` with your Android/iOS API keys):
    ```bash
