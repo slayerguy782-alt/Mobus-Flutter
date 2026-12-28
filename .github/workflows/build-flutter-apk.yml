@@ -84,6 +84,7 @@ jobs:
       - name: Install packages & generate MôBus launcher icons
         working-directory: flutter_app
         run: |
+          sed -i 's/^  ios: true$/  ios: false/' pubspec.yaml
           flutter pub get
           dart run flutter_launcher_icons
 
@@ -165,6 +166,7 @@ jobs:
       - name: Install packages & generate MôBus launcher icons
         working-directory: flutter_app
         run: |
+          sed -i 's/^  ios: true$/  ios: false/' pubspec.yaml
           flutter pub get
           dart run flutter_launcher_icons
 
