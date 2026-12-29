@@ -20,7 +20,9 @@ class LiveRouteMap extends StatefulWidget {
   final String? highlightStopName;
   final bool filterBusesToRoute;
   final bool darkMode;
+  final bool fullScreen;
   final double height;
+  final double recenterBottomOffset;
 
   const LiveRouteMap({
     super.key,
@@ -30,7 +32,9 @@ class LiveRouteMap extends StatefulWidget {
     this.highlightStopName,
     this.filterBusesToRoute = false,
     this.darkMode = false,
+    this.fullScreen = false,
     this.height = 260,
+    this.recenterBottomOffset = 10,
   });
 
   @override
@@ -164,6 +168,84 @@ class _LiveRouteMapState extends State<LiveRouteMap> {
       userAgentPackageName: 'ao.mobus.app',
     );
 
+    final mapWidget = Stack(
+      fit: widget.fullScreen ? StackFit.expand : StackFit.loose,
+      children: [
+        FlutterMap(
+          mapController: _mapController,
+          options: MapOptions(
+            initialCenter: defaultCenter,
+            initialZoom: 12.8,
+          ),
+          children: [
+            widget.darkMode
+                ? ColorFiltered(
+                    colorFilter: _darkMapColorFilter,
+                    child: tileLayer,
+                  )
+                : tileLayer,
+            if (polylines.isNotEmpty) PolylineLayer(polylines: polylines),
+            MarkerLayer(markers: [...stopMarkers, ...busMarkers]),
+          ],
+        ),
+        Positioned(
+          right: 12,
+          bottom: widget.recenterBottomOffset,
+          child: FloatingActionButton.small(
+            heroTag: _recenterHeroTag,
+            backgroundColor: MobusColors.bgDark.withValues(alpha: 0.92),
+            foregroundColor: Colors.white,
+            elevation: 3,
+            tooltip: 'Centrar mapa',
+            onPressed: () => _mapController.move(defaultCenter, 13.2),
+            child: const Icon(Icons.my_location_rounded, size: 18),
+          ),
+        ),
+        if (!widget.fullScreen && focus != null)
+          Positioned(
+            left: 10,
+            top: 10,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: MobusColors.bgDark.withValues(alpha: 0.92),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.14),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: const BoxDecoration(
+                      color: MobusColors.red,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    focus,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 11,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+
+    if (widget.fullScreen) {
+      return mapWidget;
+    }
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(16),
       child: Container(
@@ -175,81 +257,7 @@ class _LiveRouteMapState extends State<LiveRouteMap> {
                 widget.darkMode ? MobusColors.borderDark : MobusColors.line,
           ),
         ),
-        child: Stack(
-          children: [
-            FlutterMap(
-              mapController: _mapController,
-              options: MapOptions(
-                initialCenter: defaultCenter,
-                initialZoom: 12.8,
-              ),
-              children: [
-                widget.darkMode
-                    ? ColorFiltered(
-                        colorFilter: _darkMapColorFilter,
-                        child: tileLayer,
-                      )
-                    : tileLayer,
-                if (polylines.isNotEmpty) PolylineLayer(polylines: polylines),
-                MarkerLayer(markers: [...stopMarkers, ...busMarkers]),
-              ],
-            ),
-            Positioned(
-              right: 10,
-              bottom: 10,
-              child: FloatingActionButton.small(
-                heroTag: _recenterHeroTag,
-                backgroundColor: MobusColors.bgDark.withValues(alpha: 0.92),
-                foregroundColor: Colors.white,
-                elevation: 3,
-                tooltip: 'Centrar mapa',
-                onPressed: () {
-                  _mapController.move(defaultCenter, 13.2);
-                },
-                child: const Icon(Icons.my_location_rounded, size: 18),
-              ),
-            ),
-            if (focus != null)
-              Positioned(
-                left: 10,
-                top: 10,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: MobusColors.bgDark.withValues(alpha: 0.92),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.14),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 6,
-                        height: 6,
-                        decoration: const BoxDecoration(
-                          color: MobusColors.red,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        focus,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 11,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        ),
+        child: mapWidget,
       ),
     );
   }

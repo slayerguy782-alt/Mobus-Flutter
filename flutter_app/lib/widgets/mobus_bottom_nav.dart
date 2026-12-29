@@ -8,16 +8,20 @@ class MobusNavItem {
     required this.icon,
     this.activeIcon,
     this.badgeCount = 0,
+    this.accentColor,
+    this.alwaysHighlight = false,
   });
 
   final String label;
   final IconData icon;
   final IconData? activeIcon;
   final int badgeCount;
+  final Color? accentColor;
+  final bool alwaysHighlight;
 }
 
 /// Carbon-black bottom navigation bar matching the MôBus web app design
-/// (red active icon/label with tiny dot indicator underneath).
+/// (red active icon/label with tiny dot indicator underneath + optional SOS/warning item).
 class MobusBottomNav extends StatelessWidget {
   const MobusBottomNav({
     super.key,
@@ -47,7 +51,11 @@ class MobusBottomNav extends StatelessWidget {
             children: List.generate(items.length, (index) {
               final item = items[index];
               final selected = index == currentIndex;
-              final color = selected ? MobusColors.red : MobusColors.dim;
+              final color = item.alwaysHighlight
+                  ? (item.accentColor ?? MobusColors.red)
+                  : selected
+                      ? (item.accentColor ?? MobusColors.red)
+                      : MobusColors.dim;
               final iconData =
                   selected ? (item.activeIcon ?? item.icon) : item.icon;
 
@@ -65,7 +73,7 @@ class MobusBottomNav extends StatelessWidget {
                         Stack(
                           clipBehavior: Clip.none,
                           children: [
-                            Icon(iconData, size: 20, color: color),
+                            Icon(iconData, size: 19, color: color),
                             if (item.badgeCount > 0)
                               Positioned(
                                 top: -5,
@@ -103,18 +111,19 @@ class MobusBottomNav extends StatelessWidget {
                           style: TextStyle(
                             color: color,
                             fontSize: 10,
-                            fontWeight:
-                                selected ? FontWeight.w800 : FontWeight.w600,
+                            fontWeight: (selected || item.alwaysHighlight)
+                                ? FontWeight.w800
+                                : FontWeight.w600,
                             letterSpacing: -0.2,
                           ),
                         ),
                         const SizedBox(height: 2),
                         AnimatedContainer(
                           duration: const Duration(milliseconds: 180),
-                          width: selected ? 4 : 0,
-                          height: selected ? 4 : 0,
-                          decoration: const BoxDecoration(
-                            color: MobusColors.red,
+                          width: (selected && !item.alwaysHighlight) ? 4 : 0,
+                          height: (selected && !item.alwaysHighlight) ? 4 : 0,
+                          decoration: BoxDecoration(
+                            color: item.accentColor ?? MobusColors.red,
                             shape: BoxShape.circle,
                           ),
                         ),

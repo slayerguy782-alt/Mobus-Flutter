@@ -5,6 +5,7 @@ import '../app_target.dart';
 import '../services/firebase_service.dart';
 import '../theme/mobus_theme.dart';
 import '../widgets/mobus_bottom_nav.dart';
+import '../widgets/mobus_modals.dart';
 import 'admin_panel_screen.dart';
 import 'driver_home_screen.dart';
 import 'owner_home_screen.dart';
@@ -196,7 +197,8 @@ class _HomeShellState extends State<HomeShell> {
     }
 
     final safeIndex = _index >= tabs.length ? 0 : _index;
-    final shortName = profile.fullName.trim().split(RegExp(r'\s+')).take(2).join(' ');
+    final shortName =
+        profile.fullName.trim().split(RegExp(r'\s+')).take(2).join(' ');
     final isDriverMode = widget.target == MobusAppTarget.driver ||
         tabs[safeIndex].label == 'Motorista';
 
@@ -213,7 +215,7 @@ class _HomeShellState extends State<HomeShell> {
           child: SafeArea(
             bottom: false,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Row(
                 children: [
                   // Real MôBus logo icon matching NativeMobileApp.tsx header
@@ -236,7 +238,7 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 9),
                   Expanded(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -258,7 +260,7 @@ class _HomeShellState extends State<HomeShell> {
                               const SizedBox(width: 6),
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
+                                  horizontal: 5,
                                   vertical: 2,
                                 ),
                                 decoration: BoxDecoration(
@@ -269,28 +271,6 @@ class _HomeShellState extends State<HomeShell> {
                                   'NOTURNO',
                                   style: TextStyle(
                                     color: Color(0xFFD4D4D8),
-                                    fontSize: 8,
-                                    fontWeight: FontWeight.w900,
-                                    letterSpacing: 0.8,
-                                  ),
-                                ),
-                              ),
-                            ] else if (widget.target ==
-                                MobusAppTarget.client) ...[
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: MobusColors.red.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: const Text(
-                                  'CLIENTE',
-                                  style: TextStyle(
-                                    color: Color(0xFFFF6B6B),
                                     fontSize: 8,
                                     fontWeight: FontWeight.w900,
                                     letterSpacing: 0.8,
@@ -333,7 +313,7 @@ class _HomeShellState extends State<HomeShell> {
                   // Profile pill badge matching NativeMobileApp.tsx
                   Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
+                      horizontal: 8,
                       vertical: 5,
                     ),
                     decoration: BoxDecoration(
@@ -348,12 +328,12 @@ class _HomeShellState extends State<HomeShell> {
                       children: [
                         Icon(
                           tabs[safeIndex].icon,
-                          size: 13,
+                          size: 12,
                           color: MobusColors.red,
                         ),
-                        const SizedBox(width: 5),
+                        const SizedBox(width: 4),
                         ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 96),
+                          constraints: const BoxConstraints(maxWidth: 78),
                           child: Text(
                             shortName.isEmpty ? 'Utilizador' : shortName,
                             maxLines: 1,
@@ -370,13 +350,50 @@ class _HomeShellState extends State<HomeShell> {
                   ),
                   const SizedBox(width: 6),
 
+                  // Universal circular red SOS badge matching NativeMobileApp.tsx
+                  InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => showMobusSosSheet(
+                      context: context,
+                      service: service,
+                      darkMode: isDriverMode,
+                      roleLabel: tabs[safeIndex].label,
+                    ),
+                    child: Container(
+                      width: 30,
+                      height: 30,
+                      alignment: Alignment.center,
+                      decoration: const BoxDecoration(
+                        color: MobusColors.red,
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black38,
+                            blurRadius: 6,
+                            offset: Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: const Text(
+                        'SOS',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+
                   // Compact sign-out button
                   InkWell(
                     borderRadius: BorderRadius.circular(10),
                     onTap: () => service.signOut(),
                     child: Container(
-                      width: 32,
-                      height: 32,
+                      width: 30,
+                      height: 30,
                       decoration: BoxDecoration(
                         color: const Color(0xFF27272A).withValues(alpha: 0.9),
                         borderRadius: BorderRadius.circular(10),
@@ -386,7 +403,7 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                       child: const Icon(
                         Icons.logout_rounded,
-                        size: 15,
+                        size: 14,
                         color: Colors.redAccent,
                       ),
                     ),
