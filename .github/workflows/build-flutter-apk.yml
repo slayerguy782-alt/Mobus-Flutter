@@ -72,9 +72,9 @@ jobs:
                   txt = re.sub(r'minSdkVersion\s+(flutter\.minSdkVersion|\d+)', 'minSdkVersion 23', txt)
                   if "useLegacyPackaging" not in txt:
                       snippet = (
-                          "\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n"
+                          "\n    packaging {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n    }\n"
                           if p.suffix == '.kts'
-                          else "\n    packaging {\n        jniLibs {\n            useLegacyPackaging true\n        }\n    }\n"
+                          else "\n    packaging {\n        jniLibs {\n            useLegacyPackaging false\n        }\n    }\n"
                       )
                       txt = re.sub(r'(android\s*\{)', r'\1' + snippet, txt, count=1)
                   p.write_text(txt, encoding="utf-8")
@@ -111,8 +111,12 @@ jobs:
             "$BT/apksigner" verify --verbose --print-certs "$APK"
           fi
           if [ -n "$BT" ] && [ -x "$BT/aapt" ]; then
-            "$BT/aapt" dump badging "$APK" | head -n 20
+            "$BT/aapt" dump badging "$APK" | grep -E '^(package:|sdkVersion:|targetSdkVersion:|application-label:|native-code:)' || true
           fi
+          if [ -n "$BT" ] && [ -x "$BT/zipalign" ]; then
+            "$BT/zipalign" -c 4 "$APK" && echo "zipalign OK" || echo "zipalign warning"
+          fi
+          sha256sum "$APK"
 
       - name: Upload MôBus Cliente APK
         uses: actions/upload-artifact@v4
@@ -174,9 +178,9 @@ jobs:
                   txt = re.sub(r'minSdkVersion\s+(flutter\.minSdkVersion|\d+)', 'minSdkVersion 23', txt)
                   if "useLegacyPackaging" not in txt:
                       snippet = (
-                          "\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n"
+                          "\n    packaging {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n    }\n"
                           if p.suffix == '.kts'
-                          else "\n    packaging {\n        jniLibs {\n            useLegacyPackaging true\n        }\n    }\n"
+                          else "\n    packaging {\n        jniLibs {\n            useLegacyPackaging false\n        }\n    }\n"
                       )
                       txt = re.sub(r'(android\s*\{)', r'\1' + snippet, txt, count=1)
                   p.write_text(txt, encoding="utf-8")
@@ -213,8 +217,12 @@ jobs:
             "$BT/apksigner" verify --verbose --print-certs "$APK"
           fi
           if [ -n "$BT" ] && [ -x "$BT/aapt" ]; then
-            "$BT/aapt" dump badging "$APK" | head -n 20
+            "$BT/aapt" dump badging "$APK" | grep -E '^(package:|sdkVersion:|targetSdkVersion:|application-label:|native-code:)' || true
           fi
+          if [ -n "$BT" ] && [ -x "$BT/zipalign" ]; then
+            "$BT/zipalign" -c 4 "$APK" && echo "zipalign OK" || echo "zipalign warning"
+          fi
+          sha256sum "$APK"
 
       - name: Upload MôBus Motorista APK
         uses: actions/upload-artifact@v4

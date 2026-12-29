@@ -19,7 +19,7 @@ class MobusFirebaseService extends ChangeNotifier {
     databaseId: DefaultFirebaseOptions.firestoreDatabaseId,
   );
   final _uuid = const Uuid();
-  final _rand = Random();
+  final _rand = Random.secure();
 
   User? firebaseUser;
   UserProfileModel? profile;
@@ -29,6 +29,7 @@ class MobusFirebaseService extends ChangeNotifier {
   Future<void>? _syncFuture;
 
   MobusFirebaseService() {
+    unawaited(_loadPinLockState());
     _auth.authStateChanges().listen((user) async {
       firebaseUser = user;
       if (user != null) {
@@ -253,8 +254,13 @@ class MobusFirebaseService extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    authError = null;
+    _syncingUid = null;
+    _syncFuture = null;
+    loading = false;
     await _auth.signOut();
     profile = null;
+    firebaseUser = null;
     notifyListeners();
   }
 
@@ -576,9 +582,65 @@ class MobusFirebaseService extends ChangeNotifier {
   // ---- Driver Actions, Offline Queue & Parent Notifications ----
 
   static const String _offlineQueueKey = 'mobus_driver_offline_queue_v1';
+  static const String _pinLockKey = 'mobus_pin_lockout_v1';
   static const int maxPinAttempts = 5;
   final Map<int, int> _failedPinAttempts = {};
   final Map<int, DateTime> _pinLockedUntil = {};
+
+  bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
+
+  Future<void> _loadPinLockState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_pinLockKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      final attemptsMap = decoded['attempts'];
+      final locksMap = decoded['locks'];
+      final now = DateTime.now();
+      if (attemptsMap is Map) {
+        attemptsMap.forEach((k, v) {
+          final id = int.tryParse(k.toString());
+          if (id != null && v is num) _failedPinAttempts[id] = v.toInt();
+        });
+      }
+      if (locksMap is Map) {
+        locksMap.forEach((k, v) {
+          final id = int.tryParse(k.toString());
+          final until = DateTime.tryParse(v.toString());
+          if (id != null && until != null && until.isAfter(now)) {
+            _pinLockedUntil[id] = until;
+          } else if (id != null) {
+            _failedPinAttempts.remove(id);
+          }
+        });
+      }
+    } catch (_) {
+      // Ignore corrupt local lockout cache
+    }
+  }
+
+  Future<void> _savePinLockState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final payload = {
+        'attempts': _failedPinAttempts.map((k, v) => MapEntry('$k', v)),
+        'locks': _pinLockedUntil
+            .map((k, v) => MapEntry('$k', v.toIso8601String())),
+      };
+      await prefs.setString(_pinLockKey, jsonEncode(payload));
+    } catch (_) {
+      // Non-fatal persistence error
+    }
+  }
 
   int remainingPinAttempts(int studentId) =>
       max(0, maxPinAttempts - (_failedPinAttempts[studentId] ?? 0));
@@ -589,6 +651,7 @@ class MobusFirebaseService extends ChangeNotifier {
     if (DateTime.now().isAfter(until)) {
       _pinLockedUntil.remove(studentId);
       _failedPinAttempts.remove(studentId);
+      unawaited(_savePinLockState());
       return null;
     }
     return until;
@@ -883,7 +946,11 @@ class MobusFirebaseService extends ChangeNotifier {
       );
     }
 
-    final valid = (student.handoverPin ?? '') == enteredPin.trim();
+    final expectedPin = (student.handoverPin ?? '').trim();
+    final candidatePin = enteredPin.trim();
+    final valid = expectedPin.length == 4 &&
+        candidatePin.length == 4 &&
+        _constantTimeEquals(expectedPin, candidatePin);
     final id = _nextId();
     await _db.collection('attendance_events').doc('$id').set({
       'id': id,
@@ -903,6 +970,7 @@ class MobusFirebaseService extends ChangeNotifier {
     if (valid) {
       _failedPinAttempts.remove(student.id);
       _pinLockedUntil.remove(student.id);
+      unawaited(_savePinLockState());
       await _db.collection('students').doc('${student.id}').update({
         'currentJourneyState':
             phase == 'boarding' ? 'boarded' : 'handed_over',
@@ -928,6 +996,7 @@ class MobusFirebaseService extends ChangeNotifier {
         _pinLockedUntil[student.id] =
             DateTime.now().add(const Duration(minutes: 2));
       }
+      unawaited(_savePinLockState());
       await _db.collection('students').doc('${student.id}').update({
         'currentJourneyState': 'verification_failed',
       });

@@ -506,91 +506,120 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     final service = context.read<MobusFirebaseService>();
     final lockUntil = service.getPinLockExpiry(student.id);
     if (lockUntil != null) {
+      final secs = lockUntil.difference(DateTime.now()).inSeconds.clamp(1, 300);
       _showToast(
-        'Aluno bloqueado temporariamente após ${MobusFirebaseService.maxPinAttempts} tentativas inválidas.',
+        'Aluno bloqueado por segurança. Tente novamente em ${secs}s.',
         bg: MobusColors.red,
       );
       return;
     }
 
     final ctrl = TextEditingController();
+    bool validating = false;
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: MobusColors.surfaceDark,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: MobusColors.borderDark),
-        ),
-        title: Text(
-          phase == 'boarding'
-              ? 'Validar Embarque · ${student.fullName}'
-              : 'Validar PIN · ${student.fullName}',
-          style: MobusTheme.display(size: 16, color: Colors.white),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Tentativas restantes: ${service.remainingPinAttempts(student.id)}/${MobusFirebaseService.maxPinAttempts}',
-              style: const TextStyle(fontSize: 12, color: MobusColors.dim),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          backgroundColor: MobusColors.surfaceDark,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: const BorderSide(color: MobusColors.borderDark),
+          ),
+          title: Row(
+            children: [
+              const Icon(Icons.verified_user_rounded,
+                  color: MobusColors.ok, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  phase == 'boarding'
+                      ? 'Validar Embarque · ${student.fullName}'
+                      : 'Validar PIN · ${student.fullName}',
+                  style: MobusTheme.display(size: 15, color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Tentativas restantes: ${service.remainingPinAttempts(student.id)}/${MobusFirebaseService.maxPinAttempts}',
+                style: const TextStyle(fontSize: 12, color: MobusColors.dim),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl,
+                enabled: !validating,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                autofocus: true,
+                textAlign: TextAlign.center,
+                onChanged: (_) => setDialog(() {}),
+                style: const TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 10,
+                  color: Colors.white,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'PIN de 4 dígitos',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: validating ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancelar'),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: ctrl,
-              keyboardType: TextInputType.number,
-              maxLength: 4,
-              autofocus: true,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 10,
-                color: Colors.white,
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: MobusColors.ok,
+                minimumSize: const Size(124, 42),
               ),
-              decoration: const InputDecoration(
-                labelText: 'PIN de 4 dígitos',
-              ),
+              onPressed: (validating || ctrl.text.trim().length != 4)
+                  ? null
+                  : () async {
+                      setDialog(() => validating = true);
+                      try {
+                        final ok = await service.validateHandoverPin(
+                          student: student,
+                          enteredPin: ctrl.text,
+                          phase: phase,
+                          tripId: trip?.id,
+                        );
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        final okLabel = phase == 'boarding'
+                            ? 'Embarque confirmado'
+                            : 'Entrega confirmada';
+                        _showToast(
+                          ok
+                              ? 'PIN válido! $okLabel e encarregado notificado.'
+                              : 'PIN inválido. Restam ${service.remainingPinAttempts(student.id)} tentativa(s).',
+                          bg: ok ? MobusColors.ok : MobusColors.red,
+                        );
+                      } catch (e) {
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        _showToast('$e', bg: MobusColors.red);
+                      }
+                    },
+              child: validating
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : const Text('Validar'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancelar'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: MobusColors.ok,
-              minimumSize: const Size(120, 42),
-            ),
-            onPressed: () async {
-              if (ctrl.text.trim().length != 4) return;
-              try {
-                final ok = await service.validateHandoverPin(
-                  student: student,
-                  enteredPin: ctrl.text,
-                  phase: phase,
-                  tripId: trip?.id,
-                );
-                if (!ctx.mounted) return;
-                Navigator.pop(ctx);
-                _showToast(
-                  ok
-                      ? 'PIN válido! Entrega confirmada e encarregado notificado.'
-                      : 'PIN inválido. Restam ${service.remainingPinAttempts(student.id)} tentativa(s).',
-                  bg: ok ? MobusColors.ok : MobusColors.red,
-                );
-              } catch (e) {
-                if (!ctx.mounted) return;
-                Navigator.pop(ctx);
-                _showToast('$e', bg: MobusColors.red);
-              }
-            },
-            child: const Text('Validar'),
-          ),
-        ],
       ),
     );
     ctrl.dispose();
