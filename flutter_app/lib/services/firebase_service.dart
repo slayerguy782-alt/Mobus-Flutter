@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -24,14 +25,18 @@ class MobusFirebaseService extends ChangeNotifier {
   UserProfileModel? profile;
   bool loading = true;
   String? authError;
+  String? _syncingUid;
+  Future<void>? _syncFuture;
 
   MobusFirebaseService() {
     _auth.authStateChanges().listen((user) async {
       firebaseUser = user;
       if (user != null) {
-        await _syncProfile(user);
+        await _syncProfile(user, preferCacheFirst: true);
       } else {
         profile = null;
+        _syncingUid = null;
+        _syncFuture = null;
       }
       loading = false;
       notifyListeners();
@@ -45,17 +50,102 @@ class MobusFirebaseService extends ChangeNotifier {
 
   String _fourDigitPin() => (1000 + _rand.nextInt(9000)).toString();
 
-  Future<void> _syncProfile(User user) async {
+  Future<bool> _isBootstrapAdmin(String uid) async {
+    try {
+      final adminSnap = await _db
+          .collection('admins')
+          .doc(uid)
+          .get()
+          .timeout(const Duration(seconds: 4));
+      return adminSnap.exists;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _upgradeBootstrapIfNeeded(
+    DocumentReference<Map<String, dynamic>> ref,
+    String uid,
+    Map<String, dynamic> existing,
+  ) async {
+    if (existing['primaryRole'] == 'mobuss_super_admin') return;
+    final isBootstrap = await _isBootstrapAdmin(uid);
+    if (!isBootstrap) return;
+    final updated = Map<String, dynamic>.from(existing);
+    updated['primaryRole'] = 'mobuss_super_admin';
+    updated['active'] = true;
+    updated['schoolId'] = updated['schoolId'] ?? 1;
+    updated['driverId'] = updated['driverId'] ?? 1;
+    updated['ownerId'] = updated['ownerId'] ?? 1;
+    updated['updatedAt'] = _nowIso();
+    try {
+      await ref.set(updated).timeout(const Duration(seconds: 6));
+      if (firebaseUser?.uid == uid) {
+        profile = UserProfileModel.fromMap(updated);
+        notifyListeners();
+      }
+    } catch (_) {
+      // Keep current loaded profile if upgrade write fails offline
+    }
+  }
+
+  Future<void> _syncProfile(
+    User user, {
+    bool preferCacheFirst = false,
+  }) async {
+    if (profile?.uid == user.uid && authError == null) {
+      return;
+    }
+    if (_syncingUid == user.uid && _syncFuture != null) {
+      await _syncFuture;
+      return;
+    }
+    _syncingUid = user.uid;
+    final future = _performSyncProfile(
+      user,
+      preferCacheFirst: preferCacheFirst,
+    );
+    _syncFuture = future;
+    try {
+      await future;
+    } finally {
+      if (_syncingUid == user.uid) {
+        _syncingUid = null;
+        _syncFuture = null;
+      }
+    }
+  }
+
+  Future<void> _performSyncProfile(
+    User user, {
+    required bool preferCacheFirst,
+  }) async {
     try {
       authError = null;
       final ref = _db.collection('users').doc(user.uid);
-      final snap = await ref.get();
-      final adminSnap =
-          await _db.collection('admins').doc(user.uid).get().catchError((_) => ref.get());
-      final isBootstrap = adminSnap.exists && adminSnap.reference.parent.id == 'admins';
       final iso = _nowIso();
 
-      if (!snap.exists) {
+      // Fast path on app relaunch: show cached profile immediately, then refresh in background
+      if (preferCacheFirst && profile == null) {
+        try {
+          final cached = await ref.get(const GetOptions(source: Source.cache));
+          if (cached.exists && cached.data() != null) {
+            final existing = Map<String, dynamic>.from(cached.data()!);
+            profile = UserProfileModel.fromMap(existing);
+            loading = false;
+            notifyListeners();
+            unawaited(_refreshProfileFromServer(ref, user));
+            return;
+          }
+        } catch (_) {
+          // Cache miss — fall through to single server fetch
+        }
+      }
+
+      final snap = await ref.get().timeout(const Duration(seconds: 10));
+
+      if (!snap.exists || snap.data() == null) {
+        final isBootstrap = await _isBootstrapAdmin(user.uid);
         final data = <String, dynamic>{
           'uid': user.uid,
           'email': user.email ?? '${user.uid}@mobus.com',
@@ -72,23 +162,47 @@ class MobusFirebaseService extends ChangeNotifier {
           'createdAt': iso,
           'updatedAt': iso,
         };
-        await ref.set(data);
+        await ref.set(data).timeout(const Duration(seconds: 10));
         profile = UserProfileModel.fromMap(data);
       } else {
         final existing = Map<String, dynamic>.from(snap.data()!);
-        if (isBootstrap && existing['primaryRole'] != 'mobuss_super_admin') {
-          existing['primaryRole'] = 'mobuss_super_admin';
-          existing['active'] = true;
-          existing['schoolId'] = existing['schoolId'] ?? 1;
-          existing['driverId'] = existing['driverId'] ?? 1;
-          existing['ownerId'] = existing['ownerId'] ?? 1;
-          existing['updatedAt'] = iso;
-          await ref.set(existing);
-        }
         profile = UserProfileModel.fromMap(existing);
+        // Check bootstrap admin upgrade in background so normal logins never wait on it
+        if (existing['primaryRole'] != 'mobuss_super_admin') {
+          unawaited(_upgradeBootstrapIfNeeded(ref, user.uid, existing));
+        }
+      }
+    } on TimeoutException {
+      if (profile == null) {
+        authError =
+            'Ligação lenta ao servidor. Verifique os dados móveis ou Wi-Fi e tente novamente.';
       }
     } catch (e) {
-      authError = 'Erro ao carregar perfil Firebase: $e';
+      if (profile == null) {
+        authError = 'Erro ao carregar perfil Firebase: $e';
+      }
+    }
+  }
+
+  Future<void> _refreshProfileFromServer(
+    DocumentReference<Map<String, dynamic>> ref,
+    User user,
+  ) async {
+    try {
+      final fresh = await ref
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 10));
+      if (firebaseUser?.uid != user.uid) return;
+      if (fresh.exists && fresh.data() != null) {
+        final data = Map<String, dynamic>.from(fresh.data()!);
+        profile = UserProfileModel.fromMap(data);
+        notifyListeners();
+        if (data['primaryRole'] != 'mobuss_super_admin') {
+          unawaited(_upgradeBootstrapIfNeeded(ref, user.uid, data));
+        }
+      }
+    } catch (_) {
+      // Keep cached profile while offline or on slow network
     }
   }
 
@@ -98,10 +212,23 @@ class MobusFirebaseService extends ChangeNotifier {
     final raw = email.trim();
     final identifier = raw.contains('@') ? raw : '${raw.toLowerCase()}@mobus.com';
     try {
-      await _auth.signInWithEmailAndPassword(
-        email: identifier,
-        password: password,
-      );
+      final cred = await _auth
+          .signInWithEmailAndPassword(
+            email: identifier,
+            password: password,
+          )
+          .timeout(const Duration(seconds: 15));
+      if (cred.user != null) {
+        firebaseUser = cred.user;
+        await _syncProfile(cred.user!, preferCacheFirst: false);
+        loading = false;
+        notifyListeners();
+      }
+    } on TimeoutException {
+      authError =
+          'Tempo esgotado ao iniciar sessão. Verifique a ligação à internet e tente novamente.';
+      notifyListeners();
+      rethrow;
     } on FirebaseAuthException catch (e) {
       if (e.code == 'operation-not-allowed') {
         authError =

@@ -318,14 +318,38 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                                       borderRadius: BorderRadius.zero,
                                     ),
                                   ),
-                                  child: Text(
-                                    _busy ? 'A ENTRAR...' : 'ENTRAR',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 1.8,
-                                    ),
-                                  ),
+                                  child: _busy
+                                      ? const Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            SizedBox(
+                                              width: 16,
+                                              height: 16,
+                                              child: CircularProgressIndicator(
+                                                color: Colors.white,
+                                                strokeWidth: 2,
+                                              ),
+                                            ),
+                                            SizedBox(width: 10),
+                                            Text(
+                                              'A ENTRAR...',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w800,
+                                                letterSpacing: 1.8,
+                                              ),
+                                            ),
+                                          ],
+                                        )
+                                      : const Text(
+                                          'ENTRAR',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: 1.8,
+                                          ),
+                                        ),
                                 ),
                               ),
                               const SizedBox(height: 12),
