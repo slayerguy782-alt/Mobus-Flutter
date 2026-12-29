@@ -70,6 +70,13 @@ jobs:
                   )
                   txt = re.sub(r'minSdk\s*=\s*(flutter\.minSdkVersion|\d+)', 'minSdk = 23', txt)
                   txt = re.sub(r'minSdkVersion\s+(flutter\.minSdkVersion|\d+)', 'minSdkVersion 23', txt)
+                  if "useLegacyPackaging" not in txt:
+                      snippet = (
+                          "\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n"
+                          if p.suffix == '.kts'
+                          else "\n    packaging {\n        jniLibs {\n            useLegacyPackaging true\n        }\n    }\n"
+                      )
+                      txt = re.sub(r'(android\s*\{)', r'\1' + snippet, txt, count=1)
                   p.write_text(txt, encoding="utf-8")
                   print(f"Updated {p}")
 
@@ -78,8 +85,7 @@ jobs:
           if manifest.exists():
               m = manifest.read_text(encoding="utf-8")
               m = re.sub(r'android:label="[^"]*"', 'android:label="MôBus Cliente"', m, count=1)
-              if 'android:extractNativeLibs' not in m:
-                  m = m.replace('android:icon="@mipmap/ic_launcher"', 'android:icon="@mipmap/ic_launcher"\n        android:extractNativeLibs="true"', 1)
+              m = re.sub(r'\s*android:extractNativeLibs="[^"]*"', '', m)
               ET.fromstring(m)
               manifest.write_text(m, encoding="utf-8")
               print("Validated & updated AndroidManifest.xml label -> MôBus Cliente")
@@ -166,6 +172,13 @@ jobs:
                   )
                   txt = re.sub(r'minSdk\s*=\s*(flutter\.minSdkVersion|\d+)', 'minSdk = 23', txt)
                   txt = re.sub(r'minSdkVersion\s+(flutter\.minSdkVersion|\d+)', 'minSdkVersion 23', txt)
+                  if "useLegacyPackaging" not in txt:
+                      snippet = (
+                          "\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n"
+                          if p.suffix == '.kts'
+                          else "\n    packaging {\n        jniLibs {\n            useLegacyPackaging true\n        }\n    }\n"
+                      )
+                      txt = re.sub(r'(android\s*\{)', r'\1' + snippet, txt, count=1)
                   p.write_text(txt, encoding="utf-8")
                   print(f"Updated {p}")
 
@@ -174,8 +187,7 @@ jobs:
           if manifest.exists():
               m = manifest.read_text(encoding="utf-8")
               m = re.sub(r'android:label="[^"]*"', 'android:label="MôBus Motorista"', m, count=1)
-              if 'android:extractNativeLibs' not in m:
-                  m = m.replace('android:icon="@mipmap/ic_launcher"', 'android:icon="@mipmap/ic_launcher"\n        android:extractNativeLibs="true"', 1)
+              m = re.sub(r'\s*android:extractNativeLibs="[^"]*"', '', m)
               ET.fromstring(m)
               manifest.write_text(m, encoding="utf-8")
               print("Validated & updated AndroidManifest.xml label -> MôBus Motorista")
