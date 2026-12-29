@@ -31,7 +31,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   bool _sheetExpanded = false;
   bool _offlineMode = false;
   bool _delay10Active = false;
-  String? _activeHazard;
   bool _localSweepConfirmed = false;
 
   StreamSubscription<Position>? _gpsSub;
@@ -42,9 +41,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   int _offlineCount = 0;
   bool _syncingQueue = false;
+  bool _savingFuel = false;
 
   final TextEditingController _fuelCtrl = TextEditingController();
-  final List<MobusQuickMessage> _messages = [];
 
   @override
   void initState() {
@@ -66,12 +65,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     return '$h:$m:$s';
   }
 
-  String _formatShortClock(DateTime dt) {
-    final h = dt.hour.toString().padLeft(2, '0');
-    final m = dt.minute.toString().padLeft(2, '0');
-    return '$h:$m';
-  }
-
   void _showToast(String text, {Color? bg}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -88,19 +81,24 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     );
   }
 
-  void _sendQuickMessage(String text, String senderName) {
-    setState(() {
-      _messages.add(
-        MobusQuickMessage(
-          id: '${DateTime.now().microsecondsSinceEpoch}',
-          fromDriver: true,
-          senderName: senderName,
-          text: text,
-          time: _formatShortClock(DateTime.now()),
-        ),
-      );
-    });
-    _showToast('Walkie-Talkie: "$text"', bg: MobusColors.bgDark);
+  Future<void> _sendQuickMessage(
+    String routeCode,
+    String text, {
+    int? tripId,
+    int? schoolId,
+  }) async {
+    try {
+      await context.read<MobusFirebaseService>().sendRouteMessage(
+            routeCode: routeCode,
+            text: text,
+            fromDriver: true,
+            tripId: tripId,
+            schoolId: schoolId,
+          );
+      _showToast('Walkie-Talkie enviado: "$text"', bg: MobusColors.bgDark);
+    } catch (e) {
+      _showToast('Erro ao enviar mensagem: $e', bg: MobusColors.red);
+    }
   }
 
   Future<void> _refreshOfflineCount() async {
@@ -236,7 +234,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       if (mounted) {
         setState(() {
           _delay10Active = false;
-          _activeHazard = null;
           _localSweepConfirmed = false;
         });
       }
@@ -1540,8 +1537,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                                       () => _delay10Active = !_delay10Active);
                                   if (_delay10Active) {
                                     _sendQuickMessage(
+                                      routeCode,
                                       'Trânsito congestionado na via (+10 min de atraso).',
-                                      driverName,
+                                      tripId: trip.id,
+                                      schoolId: trip.schoolId,
                                     );
                                     context
                                         .read<MobusFirebaseService>()
@@ -1704,173 +1703,230 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
                         const SizedBox(height: 10),
 
-                        // Waze-Style 1-Tap Hazard Reporting
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: _cardBg,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.10),
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
+                        // Waze-Style 1-Tap Hazard Reporting (Live Firestore)
+                        StreamBuilder<List<RoadHazardModel>>(
+                          stream: context
+                              .read<MobusFirebaseService>()
+                              .roadHazardsStream(routeCode),
+                          builder: (context, hazSnap) {
+                            final activeHazards = hazSnap.data ?? const [];
+                            final currentHazard = activeHazards.isNotEmpty
+                                ? activeHazards.first
+                                : null;
+                            return Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: _cardBg,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.10),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Icon(Icons.warning_amber_rounded,
-                                      size: 12, color: Color(0xFFFBBF24)),
-                                  const SizedBox(width: 5),
-                                  const Expanded(
-                                    child: Text(
-                                      'REPORTAR NA VIA (ESTILO WAZE)',
-                                      style: TextStyle(
-                                        color: MobusColors.dim,
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: 0.6,
-                                      ),
-                                    ),
-                                  ),
-                                  if (_activeHazard != null)
-                                    InkWell(
-                                      onTap: () {
-                                        setState(() => _activeHazard = null);
-                                        _showToast('Alerta de via removido.');
-                                      },
-                                      child: const Text(
-                                        'Limpar',
-                                        style: TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w700,
-                                          decoration: TextDecoration.underline,
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.warning_amber_rounded,
+                                          size: 12, color: Color(0xFFFBBF24)),
+                                      const SizedBox(width: 5),
+                                      const Expanded(
+                                        child: Text(
+                                          'REPORTAR NA VIA (ESTILO WAZE)',
+                                          style: TextStyle(
+                                            color: MobusColors.dim,
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: 0.6,
+                                          ),
                                         ),
                                       ),
-                                    ),
+                                      if (currentHazard != null)
+                                        InkWell(
+                                          onTap: () async {
+                                            try {
+                                              await context
+                                                  .read<MobusFirebaseService>()
+                                                  .clearRoadHazard(
+                                                      currentHazard.id);
+                                              _showToast(
+                                                  'Alerta de via removido em tempo real.');
+                                            } catch (e) {
+                                              _showToast(
+                                                  'Erro ao limpar alerta: $e',
+                                                  bg: MobusColors.red);
+                                            }
+                                          },
+                                          child: const Text(
+                                            'Limpar',
+                                            style: TextStyle(
+                                              color: Colors.white70,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w700,
+                                              decoration:
+                                                  TextDecoration.underline,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 7),
+                                  Row(
+                                    children: [
+                                      _hazardButton(
+                                        label: 'Engarrafamento',
+                                        icon: Icons.traffic_rounded,
+                                        routeCode: routeCode,
+                                        tripId: trip?.id,
+                                        schoolId: trip?.schoolId,
+                                        activeHazard: currentHazard,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      _hazardButton(
+                                        label: 'Chuva Forte',
+                                        icon: Icons.thunderstorm_rounded,
+                                        routeCode: routeCode,
+                                        tripId: trip?.id,
+                                        schoolId: trip?.schoolId,
+                                        activeHazard: currentHazard,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      _hazardButton(
+                                        label: 'Obras na Via',
+                                        icon: Icons.construction_rounded,
+                                        routeCode: routeCode,
+                                        tripId: trip?.id,
+                                        schoolId: trip?.schoolId,
+                                        activeHazard: currentHazard,
+                                      ),
+                                    ],
+                                  ),
                                 ],
                               ),
-                              const SizedBox(height: 7),
-                              Row(
-                                children: [
-                                  _hazardButton(
-                                    label: 'Engarrafamento',
-                                    icon: Icons.traffic_rounded,
-                                    driverName: driverName,
-                                    routeCode: routeCode,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  _hazardButton(
-                                    label: 'Chuva Forte',
-                                    icon: Icons.thunderstorm_rounded,
-                                    driverName: driverName,
-                                    routeCode: routeCode,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  _hazardButton(
-                                    label: 'Obras na Via',
-                                    icon: Icons.construction_rounded,
-                                    driverName: driverName,
-                                    routeCode: routeCode,
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
+                            );
+                          },
                         ),
 
                         const SizedBox(height: 10),
 
-                        // Driver 1-Tap Walkie-Talkie Bar
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: _cardBg,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.10),
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(Icons.radio_rounded,
-                                      size: 12, color: MobusColors.red),
-                                  const SizedBox(width: 5),
-                                  const Expanded(
-                                    child: Text(
-                                      'WALKIE-TALKIE RÁPIDO',
-                                      style: TextStyle(
-                                        color: MobusColors.dim,
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: 0.6,
-                                      ),
-                                    ),
+                        // Driver 1-Tap Walkie-Talkie Bar (Live Firestore)
+                        StreamBuilder<List<RouteMessageModel>>(
+                          stream: context
+                              .read<MobusFirebaseService>()
+                              .routeMessagesStream(routeCode),
+                          builder: (context, msgSnap) {
+                            final liveMessages = (msgSnap.data ?? const [])
+                                .map(
+                                  (m) => MobusQuickMessage(
+                                    id: '${m.id}',
+                                    fromDriver: m.fromDriver,
+                                    senderName: m.senderName,
+                                    text: m.text,
+                                    time: m.timeLabel,
                                   ),
-                                  InkWell(
-                                    onTap: () => showMobusWalkieTalkieSheet(
-                                      context: context,
-                                      darkMode: true,
-                                      isDriver: true,
-                                      partnerLabel: 'Encarregados · $routeCode',
-                                      messages: _messages,
-                                      onSend: (msg) =>
-                                          _sendQuickMessage(msg, driverName),
-                                    ),
-                                    child: Text(
-                                      'Histórico (${_messages.length})',
-                                      style: const TextStyle(
-                                        color: MobusColors.red,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w800,
-                                        decoration: TextDecoration.underline,
+                                )
+                                .toList();
+                            return Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: _cardBg,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.10),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.radio_rounded,
+                                          size: 12, color: MobusColors.red),
+                                      const SizedBox(width: 5),
+                                      const Expanded(
+                                        child: Text(
+                                          'WALKIE-TALKIE RÁPIDO',
+                                          style: TextStyle(
+                                            color: MobusColors.dim,
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: 0.6,
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                      InkWell(
+                                        onTap: () => showMobusWalkieTalkieSheet(
+                                          context: context,
+                                          darkMode: true,
+                                          isDriver: true,
+                                          partnerLabel:
+                                              'Encarregados · $routeCode',
+                                          messages: liveMessages,
+                                          onSend: (msg) => _sendQuickMessage(
+                                            routeCode,
+                                            msg,
+                                            tripId: trip?.id,
+                                            schoolId: trip?.schoolId,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'Histórico (${liveMessages.length})',
+                                          style: const TextStyle(
+                                            color: MobusColors.red,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
+                                            decoration:
+                                                TextDecoration.underline,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 7),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: const [
+                                      'Já cheguei à paragem.',
+                                      'Aguardando 2 minutos.',
+                                      'Trânsito intenso (+5 min).',
+                                    ].map((msg) {
+                                      return InkWell(
+                                        borderRadius: BorderRadius.circular(10),
+                                        onTap: () => _sendQuickMessage(
+                                          routeCode,
+                                          msg,
+                                          tripId: trip?.id,
+                                          schoolId: trip?.schoolId,
+                                        ),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 6),
+                                          decoration: BoxDecoration(
+                                            color: MobusColors.bgDark,
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            border: Border.all(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.14),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            msg,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    }).toList(),
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 7),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: const [
-                                  'Já cheguei à paragem.',
-                                  'Aguardando 2 minutos.',
-                                  'Trânsito intenso (+5 min).',
-                                ].map((msg) {
-                                  return InkWell(
-                                    borderRadius: BorderRadius.circular(10),
-                                    onTap: () =>
-                                        _sendQuickMessage(msg, driverName),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 6),
-                                      decoration: BoxDecoration(
-                                        color: MobusColors.bgDark,
-                                        borderRadius: BorderRadius.circular(10),
-                                        border: Border.all(
-                                          color: Colors.white
-                                              .withValues(alpha: 0.14),
-                                        ),
-                                      ),
-                                      child: Text(
-                                        msg,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
-                            ],
-                          ),
+                            );
+                          },
                         ),
 
                         const SizedBox(height: 10),
@@ -2485,25 +2541,112 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                         minimumSize: const Size(88, 42),
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                       ),
-                      onPressed: () {
-                        final txt = _fuelCtrl.text.trim();
-                        _fuelCtrl.clear();
-                        _showToast(
-                          txt.isEmpty
-                              ? 'Registo de combustível guardado no sistema.'
-                              : 'Abastecimento de $txt registado ($busLabel).',
-                          bg: MobusColors.ok,
-                        );
-                      },
-                      child: const Text(
-                        'Guardar',
-                        style: TextStyle(
+                      onPressed: _savingFuel
+                          ? null
+                          : () async {
+                              final raw = _fuelCtrl.text
+                                  .trim()
+                                  .replaceAll(RegExp(r'[^0-9.,]'), '')
+                                  .replaceAll(',', '.');
+                              final liters = double.tryParse(raw);
+                              if (liters == null || liters <= 0 || liters > 500) {
+                                _showToast(
+                                  'Indique os litros abastecidos (ex: 45).',
+                                  bg: MobusColors.warn,
+                                );
+                                return;
+                              }
+                              setState(() => _savingFuel = true);
+                              try {
+                                await context
+                                    .read<MobusFirebaseService>()
+                                    .logFuel(
+                                      routeCode: routeCode,
+                                      liters: liters,
+                                      station: 'Posto Pumangol',
+                                      vehicleId: vehicle?.id,
+                                      fleetNumber: vehicle?.fleetNumber,
+                                      schoolId: trip?.schoolId ??
+                                          vehicle?.assignedSchoolId,
+                                    );
+                                _fuelCtrl.clear();
+                                _showToast(
+                                  'Abastecimento de ${liters.toStringAsFixed(0)}L guardado no Firebase ($busLabel).',
+                                  bg: MobusColors.ok,
+                                );
+                              } catch (e) {
+                                _showToast(
+                                  'Erro ao guardar abastecimento: $e',
+                                  bg: MobusColors.red,
+                                );
+                              } finally {
+                                if (mounted) {
+                                  setState(() => _savingFuel = false);
+                                }
+                              }
+                            },
+                      child: Text(
+                        _savingFuel ? 'A guardar...' : 'Guardar',
+                        style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
                     ),
                   ],
+                ),
+                StreamBuilder<List<FuelLogModel>>(
+                  stream: context.read<MobusFirebaseService>().fuelLogsStream(),
+                  builder: (context, fuelSnap) {
+                    final logs = (fuelSnap.data ?? const []).take(3).toList();
+                    if (logs.isEmpty) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Divider(color: MobusColors.borderDark, height: 1),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'ÚLTIMOS ABASTECIMENTOS',
+                            style: TextStyle(
+                              color: MobusColors.dim,
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.6,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          ...logs.map(
+                            (l) => Padding(
+                              padding: const EdgeInsets.only(top: 3),
+                              child: Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    '${l.liters.toStringAsFixed(0)}L · ${l.station ?? 'Posto'}',
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    l.routeCode,
+                                    style: const TextStyle(
+                                      color: MobusColors.dim,
+                                      fontSize: 10,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
@@ -2587,22 +2730,41 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Widget _hazardButton({
     required String label,
     required IconData icon,
-    required String driverName,
     required String routeCode,
+    required int? tripId,
+    required int? schoolId,
+    required RoadHazardModel? activeHazard,
   }) {
-    final active = _activeHazard == label;
+    final active = activeHazard != null && activeHazard.label == label;
     return Expanded(
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: () {
-          final next = active ? null : label;
-          setState(() => _activeHazard = next);
-          if (next != null) {
-            _sendQuickMessage(
-              'Alerta na via: $label na rota $routeCode.',
-              driverName,
-            );
-            _showToast('Alerta Waze publicado: $label', bg: MobusColors.warn);
+        onTap: () async {
+          final svc = context.read<MobusFirebaseService>();
+          try {
+            if (active) {
+              await svc.clearRoadHazard(activeHazard.id);
+              _showToast('Alerta removido.');
+            } else {
+              await svc.reportRoadHazard(
+                routeCode: routeCode,
+                label: label,
+                tripId: tripId,
+                schoolId: schoolId,
+                latitude: _lastPos?.latitude,
+                longitude: _lastPos?.longitude,
+              );
+              await _sendQuickMessage(
+                routeCode,
+                'Alerta na via: $label na rota $routeCode.',
+                tripId: tripId,
+                schoolId: schoolId,
+              );
+              _showToast('Alerta Waze publicado ao vivo: $label',
+                  bg: MobusColors.warn);
+            }
+          } catch (e) {
+            _showToast('Erro ao atualizar alerta: $e', bg: MobusColors.red);
           }
         },
         child: Container(

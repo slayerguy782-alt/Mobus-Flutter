@@ -31,33 +31,41 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
   int _tripRating = 0;
   final Set<String> _ratingTags = {};
   InvoiceModel? _latestInvoice;
-  final List<MobusQuickMessage> _messages = [];
 
   final _aoaFormat = NumberFormat('#,##0', 'en_US');
   String _formatAoa(int amount) =>
       '${_aoaFormat.format(amount).replaceAll(',', ' ')} Kz';
 
-  void _sendQuickMessage(String text, String senderName) {
-    final now = DateTime.now();
-    final hh = now.hour.toString().padLeft(2, '0');
-    final mm = now.minute.toString().padLeft(2, '0');
-    setState(() {
-      _messages.add(
-        MobusQuickMessage(
-          id: '${now.millisecondsSinceEpoch}',
-          fromDriver: false,
-          senderName: senderName,
-          text: text,
-          time: '$hh:$mm',
+  Future<void> _sendQuickMessage(
+    String routeCode,
+    String text, {
+    int? tripId,
+    int? schoolId,
+  }) async {
+    try {
+      await context.read<MobusFirebaseService>().sendRouteMessage(
+            routeCode: routeCode,
+            text: text,
+            fromDriver: false,
+            tripId: tripId,
+            schoolId: schoolId,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: MobusColors.bgDark,
+          content: Text('Mensagem enviada ao motorista: "$text"'),
         ),
       );
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: MobusColors.bgDark,
-        content: Text('Mensagem enviada ao motorista: "$text"'),
-      ),
-    );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: MobusColors.red,
+          content: Text('Erro ao enviar mensagem: $e'),
+        ),
+      );
+    }
   }
 
   String _formatTimestamp(String iso) {
@@ -859,6 +867,44 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
                       ),
                     ),
                   ],
+
+                  StreamBuilder<List<RoadHazardModel>>(
+                    stream: service.roadHazardsStream(focusRouteCode),
+                    builder: (context, hazSnap) {
+                      final hazards = hazSnap.data ?? const [];
+                      if (hazards.isEmpty) return const SizedBox.shrink();
+                      final h = hazards.first;
+                      return Container(
+                        margin: const EdgeInsets.only(top: 6),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: MobusColors.red.withValues(alpha: 0.94),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.25),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.traffic_rounded,
+                                color: Colors.white, size: 16),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Alerta na via (${h.routeCode}): ${h.label}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 ],
               ),
             ),
@@ -1211,20 +1257,41 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
                                     ),
                                   ),
                                   const SizedBox(width: 6),
-                                  _circleIconBtn(
-                                    icon: Icons.chat_bubble_outline_rounded,
-                                    bg: const Color(0xFFE4E4E7),
-                                    fg: MobusColors.paperInk,
-                                    onTap: () => showMobusWalkieTalkieSheet(
-                                      context: context,
-                                      darkMode: false,
-                                      isDriver: false,
-                                      partnerLabel:
-                                          'Canal com $driverName (Motorista)',
-                                      messages: _messages,
-                                      onSend: (msg) => _sendQuickMessage(
-                                          msg, profile.fullName),
-                                    ),
+                                  StreamBuilder<List<RouteMessageModel>>(
+                                    stream: service
+                                        .routeMessagesStream(focusRouteCode),
+                                    builder: (context, msgSnap) {
+                                      final liveMsgs = (msgSnap.data ?? const [])
+                                          .map(
+                                            (m) => MobusQuickMessage(
+                                              id: '${m.id}',
+                                              fromDriver: m.fromDriver,
+                                              senderName: m.senderName,
+                                              text: m.text,
+                                              time: m.timeLabel,
+                                            ),
+                                          )
+                                          .toList();
+                                      return _circleIconBtn(
+                                        icon: Icons.chat_bubble_outline_rounded,
+                                        bg: const Color(0xFFE4E4E7),
+                                        fg: MobusColors.paperInk,
+                                        onTap: () => showMobusWalkieTalkieSheet(
+                                          context: context,
+                                          darkMode: false,
+                                          isDriver: false,
+                                          partnerLabel:
+                                              'Canal com $driverName (Motorista)',
+                                          messages: liveMsgs,
+                                          onSend: (msg) => _sendQuickMessage(
+                                            focusRouteCode,
+                                            msg,
+                                            tripId: activeTrip?.id,
+                                            schoolId: activeStudent?.schoolId,
+                                          ),
+                                        ),
+                                      );
+                                    },
                                   ),
                                   const SizedBox(width: 6),
                                   _circleIconBtn(
@@ -1406,61 +1473,116 @@ class _ParentHomeScreenState extends State<ParentHomeScreen> {
                               ),
                             ],
 
-                            // Quick Walkie-Talkie 1-tap bar
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFAFAFA),
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(color: MobusColors.line),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Row(
+                            // Quick Walkie-Talkie 1-tap bar (Live Firestore)
+                            StreamBuilder<List<RouteMessageModel>>(
+                              stream:
+                                  service.routeMessagesStream(focusRouteCode),
+                              builder: (context, msgSnap) {
+                                final liveMsgs = (msgSnap.data ?? const [])
+                                    .map(
+                                      (m) => MobusQuickMessage(
+                                        id: '${m.id}',
+                                        fromDriver: m.fromDriver,
+                                        senderName: m.senderName,
+                                        text: m.text,
+                                        time: m.timeLabel,
+                                      ),
+                                    )
+                                    .toList();
+                                return Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFAFAFA),
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(color: MobusColors.line),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Icon(Icons.radio_rounded,
-                                          size: 13, color: MobusColors.red),
-                                      SizedBox(width: 5),
-                                      Text(
-                                        'WALKIE-TALKIE RÁPIDO PARA O MOTORISTA',
-                                        style: TextStyle(
-                                          fontSize: 9,
-                                          fontWeight: FontWeight.w900,
-                                          letterSpacing: 0.6,
-                                          color: Color(0xFF71717A),
-                                        ),
+                                      Row(
+                                        children: [
+                                          const Icon(Icons.radio_rounded,
+                                              size: 13, color: MobusColors.red),
+                                          const SizedBox(width: 5),
+                                          const Expanded(
+                                            child: Text(
+                                              'WALKIE-TALKIE RÁPIDO PARA O MOTORISTA',
+                                              style: TextStyle(
+                                                fontSize: 9,
+                                                fontWeight: FontWeight.w900,
+                                                letterSpacing: 0.6,
+                                                color: Color(0xFF71717A),
+                                              ),
+                                            ),
+                                          ),
+                                          InkWell(
+                                            onTap: () =>
+                                                showMobusWalkieTalkieSheet(
+                                              context: context,
+                                              darkMode: false,
+                                              isDriver: false,
+                                              partnerLabel:
+                                                  'Canal com $driverName (Motorista)',
+                                              messages: liveMsgs,
+                                              onSend: (msg) =>
+                                                  _sendQuickMessage(
+                                                focusRouteCode,
+                                                msg,
+                                                tripId: activeTrip?.id,
+                                                schoolId:
+                                                    activeStudent?.schoolId,
+                                              ),
+                                            ),
+                                            child: Text(
+                                              'Histórico (${liveMsgs.length})',
+                                              style: const TextStyle(
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: MobusColors.red,
+                                                decoration:
+                                                    TextDecoration.underline,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 6,
+                                        children: const [
+                                          'Já estamos na paragem à espera.',
+                                          'A descer do prédio agora.',
+                                          'Recebemos a criança, obrigado!',
+                                        ]
+                                            .map(
+                                              (msg) => ActionChip(
+                                                backgroundColor: Colors.white,
+                                                side: const BorderSide(
+                                                    color: MobusColors.line),
+                                                labelStyle: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: MobusColors.paperInk,
+                                                ),
+                                                label: Text(msg),
+                                                onPressed: () =>
+                                                    _sendQuickMessage(
+                                                  focusRouteCode,
+                                                  msg,
+                                                  tripId: activeTrip?.id,
+                                                  schoolId:
+                                                      activeStudent?.schoolId,
+                                                ),
+                                              ),
+                                            )
+                                            .toList(),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 8),
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: 6,
-                                    children: const [
-                                      'Já estamos na paragem à espera.',
-                                      'A descer do prédio agora.',
-                                      'Recebemos a criança, obrigado!',
-                                    ]
-                                        .map(
-                                          (msg) => ActionChip(
-                                            backgroundColor: Colors.white,
-                                            side: const BorderSide(
-                                                color: MobusColors.line),
-                                            labelStyle: const TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                              color: MobusColors.paperInk,
-                                            ),
-                                            label: Text(msg),
-                                            onPressed: () => _sendQuickMessage(
-                                                msg, profile.fullName),
-                                          ),
-                                        )
-                                        .toList(),
-                                  ),
-                                ],
-                              ),
+                                );
+                              },
                             ),
                             const SizedBox(height: 12),
 

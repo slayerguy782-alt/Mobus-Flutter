@@ -895,3 +895,144 @@ class TransportChangeRequestModel {
     );
   }
 }
+
+class RouteMessageModel {
+  final int id;
+  final String routeCode;
+  final int? tripId;
+  final int? schoolId;
+  final String senderUid;
+  final String senderName;
+  final String senderRole;
+  final bool fromDriver;
+  final String text;
+  final String createdAt;
+
+  const RouteMessageModel({
+    required this.id,
+    required this.routeCode,
+    this.tripId,
+    this.schoolId,
+    required this.senderUid,
+    required this.senderName,
+    required this.senderRole,
+    required this.fromDriver,
+    required this.text,
+    required this.createdAt,
+  });
+
+  String get timeLabel {
+    final dt = DateTime.tryParse(createdAt)?.toLocal();
+    if (dt == null) return '';
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  factory RouteMessageModel.fromMap(Map<String, dynamic> map) {
+    return RouteMessageModel(
+      id: (map['id'] as num?)?.toInt() ?? 0,
+      routeCode: (map['routeCode'] ?? 'ROTA-A').toString(),
+      tripId: (map['tripId'] as num?)?.toInt(),
+      schoolId: (map['schoolId'] as num?)?.toInt(),
+      senderUid: (map['senderUid'] ?? '').toString(),
+      senderName: (map['senderName'] ?? 'Utilizador').toString(),
+      senderRole: (map['senderRole'] ?? 'parent_guardian').toString(),
+      fromDriver: map['fromDriver'] == true,
+      text: (map['text'] ?? '').toString(),
+      createdAt: (map['createdAt'] ?? '').toString(),
+    );
+  }
+}
+
+class RoadHazardModel {
+  final int id;
+  final String routeCode;
+  final int? tripId;
+  final int? schoolId;
+  final String label;
+  final String reportedByUid;
+  final String reportedByName;
+  final double? latitude;
+  final double? longitude;
+  final bool active;
+  final String createdAt;
+  final String? clearedAt;
+
+  const RoadHazardModel({
+    required this.id,
+    required this.routeCode,
+    this.tripId,
+    this.schoolId,
+    required this.label,
+    required this.reportedByUid,
+    required this.reportedByName,
+    this.latitude,
+    this.longitude,
+    required this.active,
+    required this.createdAt,
+    this.clearedAt,
+  });
+
+  factory RoadHazardModel.fromMap(Map<String, dynamic> map) {
+    return RoadHazardModel(
+      id: (map['id'] as num?)?.toInt() ?? 0,
+      routeCode: (map['routeCode'] ?? 'ROTA-A').toString(),
+      tripId: (map['tripId'] as num?)?.toInt(),
+      schoolId: (map['schoolId'] as num?)?.toInt(),
+      label: (map['label'] ?? 'Engarrafamento').toString(),
+      reportedByUid: (map['reportedByUid'] ?? '').toString(),
+      reportedByName: (map['reportedByName'] ?? 'Motorista').toString(),
+      latitude: (map['latitude'] as num?)?.toDouble(),
+      longitude: (map['longitude'] as num?)?.toDouble(),
+      active: map['active'] == true,
+      createdAt: (map['createdAt'] ?? '').toString(),
+      clearedAt: map['clearedAt']?.toString(),
+    );
+  }
+}
+
+class FuelLogModel {
+  final int id;
+  final int? vehicleId;
+  final int? fleetNumber;
+  final String routeCode;
+  final int? schoolId;
+  final double liters;
+  final String? station;
+  final String loggedByUid;
+  final String loggedByName;
+  final String? notes;
+  final String createdAt;
+
+  const FuelLogModel({
+    required this.id,
+    this.vehicleId,
+    this.fleetNumber,
+    required this.routeCode,
+    this.schoolId,
+    required this.liters,
+    this.station,
+    required this.loggedByUid,
+    required this.loggedByName,
+    this.notes,
+    required this.createdAt,
+  });
+
+  factory FuelLogModel.fromMap(Map<String, dynamic> map) {
+    return FuelLogModel(
+      id: (map['id'] as num?)?.toInt() ?? 0,
+      vehicleId: (map['vehicleId'] as num?)?.toInt(),
+      fleetNumber: (map['fleetNumber'] as num?)?.toInt(),
+      routeCode: (map['routeCode'] ?? 'ROTA-A').toString(),
+      schoolId: (map['schoolId'] as num?)?.toInt(),
+      liters: (map['liters'] as num?)?.toDouble() ?? 0,
+      station: map['station']?.toString(),
+      loggedByUid: (map['loggedByUid'] ?? '').toString(),
+      loggedByName: (map['loggedByName'] ?? 'Motorista').toString(),
+      notes: map['notes']?.toString(),
+      createdAt: (map['createdAt'] ?? '').toString(),
+    );
+  }
+}
+

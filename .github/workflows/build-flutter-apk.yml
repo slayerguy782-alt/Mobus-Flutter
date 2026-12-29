@@ -68,17 +68,21 @@ jobs:
                       txt,
                       count=1,
                   )
-                  txt = re.sub(r'minSdk\s*=\s*(flutter\.minSdkVersion|2[0-2]|1\d)', 'minSdk = 23', txt)
-                  txt = re.sub(r'minSdkVersion\s+(flutter\.minSdkVersion|2[0-2]|1\d)', 'minSdkVersion 23', txt)
+                  txt = re.sub(r'minSdk\s*=\s*(flutter\.minSdkVersion|\d+)', 'minSdk = 23', txt)
+                  txt = re.sub(r'minSdkVersion\s+(flutter\.minSdkVersion|\d+)', 'minSdkVersion 23', txt)
                   p.write_text(txt, encoding="utf-8")
                   print(f"Updated {p}")
 
+          import xml.etree.ElementTree as ET
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           if manifest.exists():
               m = manifest.read_text(encoding="utf-8")
               m = re.sub(r'android:label="[^"]*"', 'android:label="MôBus Cliente"', m, count=1)
+              if 'android:extractNativeLibs' not in m:
+                  m = m.replace('android:icon="@mipmap/ic_launcher"', 'android:icon="@mipmap/ic_launcher"\n        android:extractNativeLibs="true"', 1)
+              ET.fromstring(m)
               manifest.write_text(m, encoding="utf-8")
-              print("Updated AndroidManifest.xml label -> MôBus Cliente")
+              print("Validated & updated AndroidManifest.xml label -> MôBus Cliente")
           PY
 
       - name: Install packages & generate MôBus launcher icons
@@ -88,11 +92,21 @@ jobs:
           flutter pub get
           dart run flutter_launcher_icons
 
-      - name: Build MôBus Cliente Release APK
+      - name: Build & verify MôBus Cliente Release APK
         working-directory: flutter_app
         run: |
           flutter build apk --release -t lib/main_client.dart
-          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/mobus-cliente.apk
+          APK="build/app/outputs/flutter-apk/mobus-cliente.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$APK"
+          ls -lh "$APK"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BT="$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$BT" ] && [ -x "$BT/apksigner" ]; then
+            "$BT/apksigner" verify --verbose --print-certs "$APK"
+          fi
+          if [ -n "$BT" ] && [ -x "$BT/aapt" ]; then
+            "$BT/aapt" dump badging "$APK" | head -n 20
+          fi
 
       - name: Upload MôBus Cliente APK
         uses: actions/upload-artifact@v4
@@ -150,17 +164,21 @@ jobs:
                       txt,
                       count=1,
                   )
-                  txt = re.sub(r'minSdk\s*=\s*(flutter\.minSdkVersion|2[0-2]|1\d)', 'minSdk = 23', txt)
-                  txt = re.sub(r'minSdkVersion\s+(flutter\.minSdkVersion|2[0-2]|1\d)', 'minSdkVersion 23', txt)
+                  txt = re.sub(r'minSdk\s*=\s*(flutter\.minSdkVersion|\d+)', 'minSdk = 23', txt)
+                  txt = re.sub(r'minSdkVersion\s+(flutter\.minSdkVersion|\d+)', 'minSdkVersion 23', txt)
                   p.write_text(txt, encoding="utf-8")
                   print(f"Updated {p}")
 
+          import xml.etree.ElementTree as ET
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           if manifest.exists():
               m = manifest.read_text(encoding="utf-8")
               m = re.sub(r'android:label="[^"]*"', 'android:label="MôBus Motorista"', m, count=1)
+              if 'android:extractNativeLibs' not in m:
+                  m = m.replace('android:icon="@mipmap/ic_launcher"', 'android:icon="@mipmap/ic_launcher"\n        android:extractNativeLibs="true"', 1)
+              ET.fromstring(m)
               manifest.write_text(m, encoding="utf-8")
-              print("Updated AndroidManifest.xml label -> MôBus Motorista")
+              print("Validated & updated AndroidManifest.xml label -> MôBus Motorista")
           PY
 
       - name: Install packages & generate MôBus launcher icons
@@ -170,11 +188,21 @@ jobs:
           flutter pub get
           dart run flutter_launcher_icons
 
-      - name: Build MôBus Motorista Release APK
+      - name: Build & verify MôBus Motorista Release APK
         working-directory: flutter_app
         run: |
           flutter build apk --release -t lib/main_driver.dart
-          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/mobus-motorista.apk
+          APK="build/app/outputs/flutter-apk/mobus-motorista.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$APK"
+          ls -lh "$APK"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BT="$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$BT" ] && [ -x "$BT/apksigner" ]; then
+            "$BT/apksigner" verify --verbose --print-certs "$APK"
+          fi
+          if [ -n "$BT" ] && [ -x "$BT/aapt" ]; then
+            "$BT/aapt" dump badging "$APK" | head -n 20
+          fi
 
       - name: Upload MôBus Motorista APK
         uses: actions/upload-artifact@v4

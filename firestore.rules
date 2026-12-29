@@ -558,6 +558,63 @@ service cloud.firestore {
         && isStr(data.createdAt, 10, 64);
     }
 
+    function isValidRouteMessage(data) {
+      return data.keys().hasAll(['id', 'routeCode', 'senderUid', 'senderName', 'senderRole', 'fromDriver', 'text', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'routeCode', 'tripId', 'schoolId', 'senderUid', 'senderName',
+          'senderRole', 'fromDriver', 'text', 'createdAt'
+        ])
+        && data.id is number
+        && isStr(data.routeCode, 2, 32)
+        && isOptNum(data, 'tripId')
+        && isOptNum(data, 'schoolId')
+        && isStr(data.senderUid, 1, 128)
+        && isStr(data.senderName, 1, 120)
+        && isStr(data.senderRole, 2, 40)
+        && data.fromDriver is bool
+        && isStr(data.text, 1, 300)
+        && isStr(data.createdAt, 10, 64);
+    }
+
+    function isValidRoadHazard(data) {
+      return data.keys().hasAll(['id', 'routeCode', 'label', 'reportedByUid', 'reportedByName', 'active', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'routeCode', 'tripId', 'schoolId', 'label', 'reportedByUid',
+          'reportedByName', 'latitude', 'longitude', 'active', 'createdAt', 'clearedAt'
+        ])
+        && data.id is number
+        && isStr(data.routeCode, 2, 32)
+        && isOptNum(data, 'tripId')
+        && isOptNum(data, 'schoolId')
+        && data.label in ['Engarrafamento', 'Chuva Forte', 'Obras na Via']
+        && isStr(data.reportedByUid, 1, 128)
+        && isStr(data.reportedByName, 1, 120)
+        && isOptNum(data, 'latitude')
+        && isOptNum(data, 'longitude')
+        && data.active is bool
+        && isStr(data.createdAt, 10, 64)
+        && isOptStr(data, 'clearedAt', 64);
+    }
+
+    function isValidFuelLog(data) {
+      return data.keys().hasAll(['id', 'routeCode', 'liters', 'loggedByUid', 'loggedByName', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'vehicleId', 'fleetNumber', 'routeCode', 'schoolId', 'liters',
+          'station', 'loggedByUid', 'loggedByName', 'notes', 'createdAt'
+        ])
+        && data.id is number
+        && isOptNum(data, 'vehicleId')
+        && isOptNum(data, 'fleetNumber')
+        && isStr(data.routeCode, 2, 32)
+        && isOptNum(data, 'schoolId')
+        && data.liters is number && data.liters > 0 && data.liters <= 500
+        && isOptStr(data, 'station', 120)
+        && isStr(data.loggedByUid, 1, 128)
+        && isStr(data.loggedByName, 1, 120)
+        && isOptStr(data, 'notes', 300)
+        && isStr(data.createdAt, 10, 64);
+    }
+
     // =========================================================================
     // Collection Match Rules
     // =========================================================================
@@ -777,6 +834,82 @@ service cloud.firestore {
       allow list: if false;
       allow create, update: if isValidId(docId) && isAdmin();
       allow delete: if false;
+    }
+
+    match /route_messages/{messageId} {
+      allow get: if isValidId(messageId) && (
+        isStaff() ||
+        isSchoolAdminOf(existing().schoolId) ||
+        (isSignedIn() && isActiveUser() && myRole() in ['driver', 'parent_guardian', 'vehicle_owner'])
+      );
+      allow list: if isStaff() ||
+        (isSignedIn() && isActiveUser() && myRole() in ['driver', 'parent_guardian', 'vehicle_owner']) ||
+        (isSignedIn() && myRole() == 'school_admin' && resource.data.schoolId == myProfile().schoolId);
+      allow create: if isValidId(messageId) && isValidRouteMessage(incoming()) && (
+        isStaff() || (
+          isSignedIn() &&
+          isActiveUser() &&
+          incoming().senderUid == request.auth.uid &&
+          (
+            (myRole() == 'driver' && incoming().fromDriver == true) ||
+            (myRole() in ['parent_guardian', 'vehicle_owner'] && incoming().fromDriver == false)
+          )
+        )
+      );
+      allow update: if false;
+      allow delete: if isValidId(messageId) && isAdmin();
+    }
+
+    match /road_hazards/{hazardId} {
+      allow get: if isValidId(hazardId) && (
+        isStaff() ||
+        isSchoolAdminOf(existing().schoolId) ||
+        (isSignedIn() && isActiveUser() && myRole() in ['driver', 'parent_guardian', 'vehicle_owner'])
+      );
+      allow list: if isStaff() ||
+        (isSignedIn() && isActiveUser() && myRole() in ['driver', 'parent_guardian', 'vehicle_owner']) ||
+        (isSignedIn() && myRole() == 'school_admin' && resource.data.schoolId == myProfile().schoolId);
+      allow create: if isValidId(hazardId) && isValidRoadHazard(incoming()) && (
+        isStaff() || (
+          isSignedIn() &&
+          isActiveUser() &&
+          myRole() == 'driver' &&
+          incoming().reportedByUid == request.auth.uid &&
+          incoming().active == true
+        )
+      );
+      allow update: if isValidId(hazardId) && isValidRoadHazard(incoming()) && (
+        isStaff() || (
+          isSignedIn() &&
+          isActiveUser() &&
+          (myRole() == 'driver' || existing().reportedByUid == request.auth.uid) &&
+          incoming().reportedByUid == existing().reportedByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['active', 'clearedAt'])
+        )
+      );
+      allow delete: if isValidId(hazardId) && isAdmin();
+    }
+
+    match /fuel_logs/{logId} {
+      allow get: if isValidId(logId) && (
+        isStaff() ||
+        isSchoolAdminOf(existing().schoolId) ||
+        (isSignedIn() && existing().loggedByUid == request.auth.uid)
+      );
+      allow list: if isStaff() ||
+        (isSignedIn() && myRole() == 'school_admin' && resource.data.schoolId == myProfile().schoolId) ||
+        (isSignedIn() && resource.data.loggedByUid == request.auth.uid);
+      allow create: if isValidId(logId) && isValidFuelLog(incoming()) && (
+        isStaff() || (
+          isSignedIn() &&
+          isActiveUser() &&
+          myRole() == 'driver' &&
+          incoming().loggedByUid == request.auth.uid
+        )
+      );
+      allow update: if false;
+      allow delete: if isValidId(logId) && isAdmin();
     }
   }
 }

@@ -386,6 +386,63 @@
         "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "actorUid", "actorRole", "action", "targetEntity", "summary", "createdAt"]
+    },
+    "RouteMessage": {
+      "title": "RouteMessage",
+      "description": "Live Walkie-Talkie quick message synced per school bus route.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "routeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "tripId": { "type": "number" },
+        "schoolId": { "type": "number" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "senderRole": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "fromDriver": { "type": "boolean" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "routeCode", "senderUid", "senderName", "senderRole", "fromDriver", "text", "createdAt"]
+    },
+    "RoadHazard": {
+      "title": "RoadHazard",
+      "description": "Live Waze-style road hazard alert reported by drivers on a route.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "routeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "tripId": { "type": "number" },
+        "schoolId": { "type": "number" },
+        "label": { "type": "string", "enum": ["Engarrafamento", "Chuva Forte", "Obras na Via"] },
+        "reportedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reportedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "clearedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "routeCode", "label", "reportedByUid", "reportedByName", "active", "createdAt"]
+    },
+    "FuelLog": {
+      "title": "FuelLog",
+      "description": "Fuel refill record logged by driver or staff for a fleet vehicle.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "vehicleId": { "type": "number" },
+        "fleetNumber": { "type": "number" },
+        "routeCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "schoolId": { "type": "number" },
+        "liters": { "type": "number" },
+        "station": { "type": "string", "maxLength": 120 },
+        "loggedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "loggedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "routeCode", "liters", "loggedByUid", "loggedByName", "createdAt"]
     }
   },
   "firestore": {
@@ -468,6 +525,18 @@
     "/meta/{docId}": {
       "schema": { "type": "object", "title": "MetaDoc", "description": "Seed flag sentinel document.", "properties": { "seeded": { "type": "boolean" } } },
       "description": "One-time staging seed sentinel document."
+    },
+    "/route_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RouteMessage" },
+      "description": "Live Walkie-Talkie quick messages per bus route."
+    },
+    "/road_hazards/{hazardId}": {
+      "schema": { "$ref": "#/entities/RoadHazard" },
+      "description": "Live Waze-style road hazard alerts reported on active routes."
+    },
+    "/fuel_logs/{logId}": {
+      "schema": { "$ref": "#/entities/FuelLog" },
+      "description": "Append-only fuel refill records for school buses."
     }
   }
 }

@@ -1297,4 +1297,171 @@ class MobusFirebaseService extends ChangeNotifier {
       // Non-fatal audit write
     }
   }
+
+  // ---- Live Walkie-Talkie Messages (per route) ----
+
+  Stream<List<RouteMessageModel>> routeMessagesStream(String routeCode) {
+    final code = routeCode.trim().toUpperCase();
+    if (code.isEmpty) return Stream.value([]);
+    return _db
+        .collection('route_messages')
+        .where('routeCode', isEqualTo: code)
+        .limit(40)
+        .snapshots()
+        .map((snap) {
+      final list = snap.docs
+          .map((d) => RouteMessageModel.fromMap(d.data()))
+          .toList()
+        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      return list;
+    });
+  }
+
+  Future<void> sendRouteMessage({
+    required String routeCode,
+    required String text,
+    required bool fromDriver,
+    int? tripId,
+    int? schoolId,
+  }) async {
+    final p = profile;
+    if (p == null) return;
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+    final id = _nextId();
+    final safeText = clean.length > 300 ? clean.substring(0, 300) : clean;
+    final code = routeCode.trim().toUpperCase();
+    final safeCode = code.length < 2 ? 'ROTA' : (code.length > 32 ? code.substring(0, 32) : code);
+    final payload = <String, dynamic>{
+      'id': id,
+      'routeCode': safeCode,
+      'senderUid': p.uid,
+      'senderName': p.fullName,
+      'senderRole': p.primaryRole,
+      'fromDriver': fromDriver,
+      'text': safeText,
+      'createdAt': _nowIso(),
+    };
+    if (tripId != null) payload['tripId'] = tripId;
+    if (schoolId != null) payload['schoolId'] = schoolId;
+    await _db.collection('route_messages').doc('$id').set(payload);
+  }
+
+  // ---- Live Waze Road Hazards (per route) ----
+
+  Stream<List<RoadHazardModel>> roadHazardsStream(String routeCode) {
+    final code = routeCode.trim().toUpperCase();
+    if (code.isEmpty) return Stream.value([]);
+    return _db
+        .collection('road_hazards')
+        .where('routeCode', isEqualTo: code)
+        .limit(20)
+        .snapshots()
+        .map((snap) {
+      final list = snap.docs
+          .map((d) => RoadHazardModel.fromMap(d.data()))
+          .where((h) => h.active)
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return list;
+    });
+  }
+
+  Future<void> reportRoadHazard({
+    required String routeCode,
+    required String label,
+    int? tripId,
+    int? schoolId,
+    double? latitude,
+    double? longitude,
+  }) async {
+    final p = profile;
+    if (p == null) return;
+    final id = _nextId();
+    final code = routeCode.trim().toUpperCase();
+    final safeCode = code.length < 2 ? 'ROTA' : (code.length > 32 ? code.substring(0, 32) : code);
+    final payload = <String, dynamic>{
+      'id': id,
+      'routeCode': safeCode,
+      'label': label,
+      'reportedByUid': p.uid,
+      'reportedByName': p.fullName,
+      'active': true,
+      'createdAt': _nowIso(),
+    };
+    if (tripId != null) payload['tripId'] = tripId;
+    if (schoolId != null) payload['schoolId'] = schoolId;
+    if (latitude != null) payload['latitude'] = latitude;
+    if (longitude != null) payload['longitude'] = longitude;
+    await _db.collection('road_hazards').doc('$id').set(payload);
+  }
+
+  Future<void> clearRoadHazard(int hazardId) async {
+    await _db.collection('road_hazards').doc('$hazardId').update({
+      'active': false,
+      'clearedAt': _nowIso(),
+    });
+  }
+
+  // ---- Live Fuel Logs ----
+
+  Stream<List<FuelLogModel>> fuelLogsStream() {
+    final p = profile;
+    if (p == null) return Stream.value([]);
+    Query<Map<String, dynamic>> q = p.isStaff
+        ? _db.collection('fuel_logs').limit(30)
+        : p.primaryRole == 'school_admin' && p.schoolId != null
+            ? _db
+                .collection('fuel_logs')
+                .where('schoolId', isEqualTo: p.schoolId)
+                .limit(30)
+            : _db
+                .collection('fuel_logs')
+                .where('loggedByUid', isEqualTo: p.uid)
+                .limit(30);
+    return q.snapshots().map((snap) {
+      final list = snap.docs
+          .map((d) => FuelLogModel.fromMap(d.data()))
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return list;
+    });
+  }
+
+  Future<void> logFuel({
+    required String routeCode,
+    required double liters,
+    String station = 'Posto Pumangol',
+    int? vehicleId,
+    int? fleetNumber,
+    int? schoolId,
+    String? notes,
+  }) async {
+    final p = profile;
+    if (p == null) return;
+    final clamped = liters.clamp(1.0, 500.0);
+    final id = _nextId();
+    final code = routeCode.trim().toUpperCase();
+    final safeCode = code.length < 2 ? 'ROTA' : (code.length > 32 ? code.substring(0, 32) : code);
+    final payload = <String, dynamic>{
+      'id': id,
+      'routeCode': safeCode,
+      'liters': clamped,
+      'station': station.trim().length > 120
+          ? station.trim().substring(0, 120)
+          : station.trim(),
+      'loggedByUid': p.uid,
+      'loggedByName': p.fullName,
+      'createdAt': _nowIso(),
+    };
+    if (vehicleId != null) payload['vehicleId'] = vehicleId;
+    if (fleetNumber != null) payload['fleetNumber'] = fleetNumber;
+    if (schoolId != null) payload['schoolId'] = schoolId;
+    if (notes != null && notes.trim().isNotEmpty) {
+      final n = notes.trim();
+      payload['notes'] = n.length > 300 ? n.substring(0, 300) : n;
+    }
+    await _db.collection('fuel_logs').doc('$id').set(payload);
+  }
 }
+
