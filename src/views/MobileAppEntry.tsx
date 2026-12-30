@@ -29,6 +29,7 @@ import { useAuth, ROLE_LABELS } from '@/contexts/AuthContext';
 import { AuthGatePanel } from '@/components/AuthGatePanel';
 import { LegalComplianceModal, type LegalTab } from '@/components/LegalComplianceModal';
 import { LuandaMap } from '@/components/LuandaMap';
+import { MyChildrenHome, type MyChildStudent } from '@/components/MyChildrenHome';
 import { useTelemetrySocket } from '@/hooks/useTelemetrySocket';
 
 const NativeMobileApp = lazy(() =>
@@ -60,40 +61,7 @@ import {
 import { formatAOA } from '@/lib/mobuss-sync';
 
 interface GuardianDashboardData {
-  students: Array<{
-    id: number;
-    fullName: string;
-    schoolName: string;
-    routeCode: string;
-    stopName: string;
-    currentJourneyState: string;
-    pinPolicy: string;
-    route?: RouteDto | null;
-    handoverCredential: {
-      maskedDisplay: string;
-      status: string;
-      expiresAt: string;
-      tripScope: string;
-      lockedUntil: string | null;
-    } | null;
-    activeTrip: {
-      id: number;
-      tripCode: string;
-      routeName: string;
-      legType: string;
-      state: string;
-      gpsStatus: string;
-      lastLat: string | null;
-      lastLng: string | null;
-      lastLocationAt: string | null;
-      delayReason?: string | null;
-      delayNote?: string | null;
-      delayReportedAt?: string | null;
-      vehiclePlate: string | null;
-      fleetNumber: number | null;
-      driverName: string | null;
-    } | null;
-  }>;
+  students: MyChildStudent[];
   routes?: RouteDto[];
   pricing: {
     studentMonthlyFeeAoa: number;
@@ -193,6 +161,7 @@ export function MobileAppEntry({ mode }: MobileAppEntryProps) {
   const [driverData, setDriverData] = useState<DriverDashboardData | null>(null);
   const [revealedPin, setRevealedPin] = useState<string | null>(null);
   const [selectedStudentId, setSelectedStudentId] = useState<number | null>(null);
+  const [trackingStudentId, setTrackingStudentId] = useState<number | null>(null);
 
   // Driver live GPS + PIN validation + IndexedDB offline queue + WebSocket telemetry
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number; at: string } | null>(null);
@@ -489,19 +458,42 @@ export function MobileAppEntry({ mode }: MobileAppEntryProps) {
   const activeKid =
     guardianData?.students.find((s) => s.id === selectedStudentId) ?? guardianData?.students[0] ?? null;
 
-  async function handleRotatePin() {
-    if (!activeKid) return;
+  async function handleRotatePin(targetStudentId?: number) {
+    const sid = targetStudentId ?? activeKid?.id;
+    if (!sid) return;
     try {
       const res = await apiFetch<{ pin: string; message: string }>('/api/v1/guardian/handover-credentials/rotate', {
         method: 'POST',
-        body: JSON.stringify({ studentId: activeKid.id }),
+        body: JSON.stringify({ studentId: sid }),
       });
+      setSelectedStudentId(sid);
       setRevealedPin(res.pin);
       setStatusMessage(res.message);
       await loadBackendState();
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Erro ao gerar PIN.');
     }
+  }
+
+  async function handleUploadStudentPhoto(studentId: number, photoUrl: string) {
+    const res = await apiFetch<{ message: string; photoUrl: string | null }>(
+      `/api/v1/guardian/students/${studentId}/photo`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ photoUrl }),
+      }
+    );
+    setGuardianData((prev) =>
+      prev
+        ? {
+            ...prev,
+            students: prev.students.map((s) =>
+              s.id === studentId ? { ...s, photoUrl: res.photoUrl } : s
+            ),
+          }
+        : prev
+    );
+    setStatusMessage(res.message);
   }
 
   async function handleCreatePaymentIntent() {
@@ -1078,180 +1070,30 @@ export function MobileAppEntry({ mode }: MobileAppEntryProps) {
           </div>
         ) : mode === 'client' ? (
           <div className="space-y-6">
-            {/* Guardian Linked Children */}
-            <div className="rounded-2xl bg-slide-surface border border-white/10 p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-bold">Educandos Autorizados ({guardianData?.students.length ?? 0})</h3>
-                <div className="flex flex-wrap gap-1.5">
-                  {guardianData?.students.map((s) => (
-                    <button
-                      key={s.id}
-                      onClick={() => {
-                        setSelectedStudentId(s.id);
-                        setRevealedPin(null);
-                      }}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                        activeKid?.id === s.id
-                          ? 'bg-slide-accent text-white'
-                          : 'bg-slide-bg border border-white/10 text-slide-dim'
-                      }`}
-                    >
-                      {s.fullName}
-                    </button>
-                  ))}
-                </div>
-              </div>
+            {/* Guardian My Children Cards + Focused Track View */}
+            <MyChildrenHome
+              students={guardianData?.students ?? []}
+              routes={guardianData?.routes ?? []}
+              liveRouteProgress={liveRouteProgress}
+              selectedStudentId={activeKid?.id ?? null}
+              trackingStudentId={trackingStudentId}
+              revealedPin={revealedPin}
+              onSelectStudent={(id) => {
+                setSelectedStudentId(id);
+                setRevealedPin(null);
+              }}
+              onTrackStudent={(id) => {
+                setSelectedStudentId(id);
+                setTrackingStudentId(id);
+              }}
+              onBackFromTracking={() => setTrackingStudentId(null)}
+              onRotatePin={(id) => handleRotatePin(id)}
+              onUploadPhoto={handleUploadStudentPhoto}
+            />
 
-              {activeKid ? (
-                <div className="space-y-4">
-                  <div className="rounded-xl overflow-hidden border border-white/10">
-                    {(() => {
-                      const routeCfg =
-                        activeKid.route ??
-                        resolveRouteByCode(guardianData?.routes ?? [], activeKid.routeCode);
-                      const wsLive = liveRouteProgress[activeKid.routeCode];
-                      const dbLat = activeKid.activeTrip?.lastLat ? Number(activeKid.activeTrip.lastLat) : null;
-                      const dbLng = activeKid.activeTrip?.lastLng ? Number(activeKid.activeTrip.lastLng) : null;
-                      const progress =
-                        wsLive?.progress ??
-                        (dbLat && dbLng && routeCfg
-                          ? estimateRouteProgressFromPath(routeCfg.pathCoordinates, dbLat, dbLng)
-                          : 0.05);
-                      return (
-                        <div>
-                          <LuandaMap
-                            route={routeCfg}
-                            routeCode={activeKid.routeCode}
-                            progress={progress}
-                            className="h-44 w-full"
-                          />
-                          <div className="bg-slide-bg px-3 py-2 text-[11px] flex flex-wrap justify-between gap-2 border-t border-white/10">
-                            <span className="text-slide-dim">
-                              Próxima paragem:{' '}
-                              <strong className="text-white">{wsLive?.nearestStopName ?? activeKid.stopName}</strong>
-                            </span>
-                            <span className="font-mono text-slide-ok font-semibold">
-                              Estado aluno: {activeKid.currentJourneyState}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                    <div className="rounded-xl bg-slide-bg border border-white/10 p-4 space-y-2">
-                      <div className="text-slide-dim">Viagem Ativa & GPS</div>
-                      <div className="font-bold text-sm text-white">
-                        {activeKid.activeTrip?.routeName ?? activeKid.routeCode}
-                      </div>
-                      <div className="flex items-center gap-2 text-[11px]">
-                        {activeKid.activeTrip?.gpsStatus === 'live' ? (
-                          <span className="text-slide-ok font-bold inline-flex items-center gap-1">
-                            <Wifi className="w-3.5 h-3.5" />
-                            <span>GPS ao vivo</span>
-                          </span>
-                        ) : (
-                          <span className="text-amber-400 font-bold inline-flex items-center gap-1">
-                            <WifiOff className="w-3.5 h-3.5" />
-                            <span>Sinal GPS indisponível</span>
-                          </span>
-                        )}
-                        {activeKid.activeTrip?.lastLocationAt && (
-                          <span className="text-slide-dim font-mono">
-                            · {new Date(activeKid.activeTrip.lastLocationAt).toLocaleTimeString('pt-AO')}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-slide-dim">
-                        Escola: <strong className="text-white">{activeKid.schoolName}</strong> · Paragem: {activeKid.stopName}
-                      </div>
-                      {activeKid.activeTrip &&
-                        activeKid.activeTrip.state !== 'completed' &&
-                        activeKid.activeTrip.state !== 'cancelled' &&
-                        (activeKid.activeTrip.state === 'delayed' || Boolean(activeKid.activeTrip.delayReason)) && (() => {
-                          const routeCfg =
-                            activeKid.route ??
-                            resolveRouteByCode(guardianData?.routes ?? [], activeKid.routeCode);
-                          const wsLive = liveRouteProgress[activeKid.routeCode];
-                          const realLat =
-                            wsLive?.lat != null && Number.isFinite(wsLive.lat)
-                              ? wsLive.lat
-                              : activeKid.activeTrip?.lastLat != null
-                              ? Number(activeKid.activeTrip.lastLat)
-                              : NaN;
-                          const realLng =
-                            wsLive?.lng != null && Number.isFinite(wsLive.lng)
-                              ? wsLive.lng
-                              : activeKid.activeTrip?.lastLng != null
-                              ? Number(activeKid.activeTrip.lastLng)
-                              : NaN;
-                          const hasRecentGps =
-                            Number.isFinite(realLat) &&
-                            Number.isFinite(realLng) &&
-                            (wsLive?.lat != null || activeKid.activeTrip?.gpsStatus === 'live');
-                          const eta =
-                            hasRecentGps && routeCfg
-                              ? computeRemainingStopsEta(routeCfg.stops, routeCfg.pathCoordinates, realLat, realLng, {
-                                  targetStopName: activeKid.stopName,
-                                  destinationIsFinalStop:
-                                    activeKid.currentJourneyState === 'boarded' ||
-                                    activeKid.currentJourneyState === 'in_transit',
-                                  delayed: true,
-                                })
-                              : null;
-                          const reasonLabel = activeKid.activeTrip?.delayReason || 'atraso na rota';
-                          return (
-                            <div className="rounded-lg bg-amber-500/15 border border-amber-500/40 px-2.5 py-2 text-[11px] text-amber-200 font-bold space-y-0.5">
-                              <div>
-                                {eta
-                                  ? `Atraso: ${reasonLabel}. Nova previsão: ${eta.arrivalHHMM}`
-                                  : `Atraso: ${reasonLabel}. Nova previsão indisponível (sem sinal GPS recente)`}
-                              </div>
-                              {activeKid.activeTrip?.delayNote && (
-                                <div className="text-[10px] font-normal text-amber-100/80">
-                                  Nota: {activeKid.activeTrip.delayNote}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })()}
-                    </div>
-
-                    <div className="rounded-xl bg-slide-bg border border-white/10 p-4 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-slide-dim font-semibold flex items-center gap-1.5">
-                          <KeyRound className="w-3.5 h-3.5 text-slide-ok" />
-                          <span>PIN Seguro (Embarque + Desembarque)</span>
-                        </span>
-                        <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold">
-                          {activeKid.handoverCredential?.status ?? 'active'}
-                        </span>
-                      </div>
-
-                      <div className="text-2xl font-mono font-black tracking-widest text-white">
-                        {revealedPin ?? activeKid.handoverCredential?.maskedDisplay ?? '••••'}
-                      </div>
-                      <p className="text-[11px] text-slide-dim">
-                        Armazenado apenas em hash no servidor. Gere um novo código de uso único abaixo quando precisar:
-                      </p>
-                      <button
-                        onClick={handleRotatePin}
-                        className="w-full rounded-xl bg-slide-accent text-white py-2 font-bold cursor-pointer"
-                      >
-                        Gerar / Revelar Novo PIN Seguro
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="text-xs text-slide-dim">Nenhum educando vinculado à sua conta ainda.</div>
-              )}
-            </div>
-
-            {/* Parent Absence & Emergency Reporting */}
+            {/* Parent Absence Reporting */}
             {activeKid && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div className="text-xs">
                 <form onSubmit={handleReportAbsence} className="rounded-2xl bg-slide-surface border border-white/10 p-4 space-y-2.5">
                   <h3 className="font-bold text-white">Comunicar Falta / Ausência</h3>
                   <input
@@ -1266,26 +1108,6 @@ export function MobileAppEntry({ mode }: MobileAppEntryProps) {
                     className="w-full rounded-xl bg-slide-bg border border-white/15 hover:bg-white/10 text-white py-2 font-bold cursor-pointer"
                   >
                     Registar Ausência de {activeKid.fullName}
-                  </button>
-                </form>
-
-                <form onSubmit={handleSubmitIncident} className="rounded-2xl bg-slide-surface border border-white/10 p-4 space-y-2.5">
-                  <h3 className="font-bold text-white flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 text-slide-accent" />
-                    <span>Alerta SOS / Suporte Central</span>
-                  </h3>
-                  <input
-                    required
-                    value={sosDescription}
-                    onChange={(e) => setSosDescription(e.target.value)}
-                    placeholder="Ex: Mudança urgente ou atraso na paragem..."
-                    className="w-full rounded-xl bg-slide-bg border border-white/10 px-3 py-2 text-white outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="w-full rounded-xl bg-slide-accent text-white py-2 font-bold cursor-pointer"
-                  >
-                    Enviar Alerta à Central
                   </button>
                 </form>
               </div>

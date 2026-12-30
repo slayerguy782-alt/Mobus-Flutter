@@ -18,13 +18,16 @@ import {
   Construction,
   Copy,
   CreditCard,
+  Crosshair,
   FileText,
   Fuel,
   HelpCircle,
+  Home,
   KeyRound,
   Map as MapIcon,
   MapPin,
   MessageSquare,
+  MoreHorizontal,
   Navigation,
   Pause,
   Phone,
@@ -146,6 +149,7 @@ interface GuardianActiveTrip {
   fleetNumber: number | null;
   driverName: string | null;
   driverPhone?: string | null;
+  driverPhotoUrl?: string | null;
 }
 
 interface GuardianBackendStudent {
@@ -157,6 +161,12 @@ interface GuardianBackendStudent {
   stopIndex?: number;
   currentJourneyState: string;
   pinPolicy: string;
+  photoUrl?: string | null;
+  assignedDriverName?: string | null;
+  assignedDriverPhone?: string | null;
+  assignedDriverPhotoUrl?: string | null;
+  assignedFleetNumber?: number | null;
+  assignedVehiclePlate?: string | null;
   route?: RouteDto | null;
   handoverCredential: {
     maskedDisplay: string;
@@ -314,6 +324,7 @@ export function NativeMobileApp({
     setRole(initialRole);
     setActiveTab("home");
     setSheetExpanded(false);
+    setParentTrackingView(false);
     setTutorialStep(0);
     try {
       const seen = localStorage.getItem(`mobuss_tutorial_seen_${initialRole}`);
@@ -376,6 +387,7 @@ export function NativeMobileApp({
 
   // Selected student for parent view
   const [selectedKidId, setSelectedKidId] = useState<string>("kid-1");
+  const [parentTrackingView, setParentTrackingView] = useState<boolean>(false);
 
   // Modals & Safety Share / Rating
   const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
@@ -1557,13 +1569,15 @@ export function NativeMobileApp({
               </span>
             </div>
 
-            <button
-              onClick={() => setSosOpen(true)}
-              className="w-7 h-7 rounded-full bg-[#e11d2e] text-white font-black text-[9px] grid place-items-center shadow hover:scale-105 transition cursor-pointer"
-              title="Emergência SOS"
-            >
-              SOS
-            </button>
+            {role === "driver" && (
+              <button
+                onClick={() => setSosOpen(true)}
+                className="w-7 h-7 rounded-full bg-[#e11d2e] text-white font-black text-[9px] grid place-items-center shadow hover:scale-105 transition cursor-pointer"
+                title="Emergência SOS"
+              >
+                SOS
+              </button>
+            )}
           </div>
         </header>
 
@@ -1630,14 +1644,297 @@ export function NativeMobileApp({
           {/* ================= PARENT INTERFACE ================= */}
           {role === "parent" && (
             <>
-              {activeTab === "home" && (
+              {activeTab === "home" && !parentTrackingView && (
+                <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain bg-[#f4f5f7] text-zinc-950 px-3 py-3 space-y-3">
+                  <div className="flex items-center justify-between gap-2 px-0.5">
+                    <div>
+                      <h2 className="text-base font-black tracking-tight text-zinc-950">
+                        Os Meus Educandos
+                      </h2>
+                      <p className="text-[10px] font-medium text-zinc-500">
+                        Toque em Rastrear para abrir o mapa ao vivo do autocarro
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-white border border-zinc-200 px-2.5 py-0.5 text-[10px] font-bold text-zinc-700 shadow-xs shrink-0">
+                      {guardianStudents.length > 0 ? guardianStudents.length : students.length}
+                    </span>
+                  </div>
+
+                  {(guardianStudents.length > 0
+                    ? guardianStudents.map((k) => {
+                        const isLive = k.activeTrip?.gpsStatus === "live";
+                        const startLabel = k.activeTrip?.lastLocationAt
+                          ? new Date(k.activeTrip.lastLocationAt).toLocaleTimeString("pt-AO", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })
+                          : "06:30";
+                        const progressPct =
+                          k.currentJourneyState === "handed_over"
+                            ? 100
+                            : k.currentJourneyState === "at_destination" ||
+                                k.currentJourneyState === "handover_pending"
+                              ? 88
+                              : k.currentJourneyState === "boarded" ||
+                                  k.currentJourneyState === "in_transit"
+                                ? 56
+                                : k.currentJourneyState === "absent"
+                                  ? 0
+                                  : 18;
+                        return {
+                          key: `api-${k.id}`,
+                          name: k.fullName,
+                          photoUrl: k.photoUrl ?? null,
+                          school: k.schoolName,
+                          stop: k.stopName,
+                          routeCode: k.routeCode,
+                          statusLabel:
+                            k.currentJourneyState === "absent"
+                              ? "Ausente hoje"
+                              : k.currentJourneyState === "handed_over"
+                                ? "Entregue"
+                                : isLive
+                                  ? `Rastreio ativo · ${startLabel}`
+                                  : "A aguardar saída",
+                          startTime: startLabel,
+                          endTime: "07:15",
+                          progressPct,
+                          pin: k.handoverCredential?.maskedDisplay ?? "••••",
+                          driverName:
+                            k.activeTrip?.driverName ?? k.assignedDriverName ?? activeDriverName,
+                          driverPhone:
+                            k.activeTrip?.driverPhone ?? k.assignedDriverPhone ?? activeDriverPhone,
+                          driverPhotoUrl:
+                            k.activeTrip?.driverPhotoUrl ?? k.assignedDriverPhotoUrl ?? null,
+                          busLabel:
+                            (k.activeTrip?.fleetNumber ?? k.assignedFleetNumber) != null
+                              ? `Autocarro #${k.activeTrip?.fleetNumber ?? k.assignedFleetNumber}`
+                              : k.routeCode,
+                          busPlate: k.activeTrip?.vehiclePlate ?? k.assignedVehiclePlate ?? "",
+                          isLive,
+                          onSelect: () => {
+                            setSelectedBackendStudentId(k.id);
+                            if (k.routeCode) setSelectedRouteCode(k.routeCode);
+                            setParentTrackingView(true);
+                          },
+                        };
+                      })
+                    : students.slice(0, 3).map((k, idx) => {
+                        const simPct = k.absent
+                          ? 0
+                          : k.droppedOff
+                            ? 100
+                            : k.onBoard
+                              ? Math.max(48, Math.round(progress * 100))
+                              : Math.max(16, Math.round(progress * 100));
+                        const statusLabel = k.absent
+                          ? "Ausente hoje"
+                          : k.droppedOff
+                            ? "Entregue na escola"
+                            : running
+                              ? "Rastreio iniciado às 06:30"
+                              : idx === 0
+                                ? "Pronto para partida"
+                                : "A aguardar embarque";
+                        const busNum = activeBusNumber + (idx === 2 ? 1 : 0);
+                        return {
+                          key: k.id,
+                          name: k.name,
+                          photoUrl: null as string | null,
+                          school: k.school,
+                          stop: idx === 0 ? "Largo do Kinaxixi" : idx === 1 ? "Alvalade" : "Maianga",
+                          routeCode: idx === 2 ? "ROTA-B" : activeRouteCode || "ROTA-A",
+                          statusLabel,
+                          startTime: "06:30",
+                          endTime: idx === 2 ? "07:25" : "07:15",
+                          progressPct: simPct,
+                          pin: k.pickupPin,
+                          driverName: activeDriverName,
+                          driverPhone: activeDriverPhone || "+244 923 444 100",
+                          driverPhotoUrl: null as string | null,
+                          busLabel: `Autocarro #${busNum}`,
+                          busPlate: activeBusPlate && activeBusPlate !== "—" ? activeBusPlate : `LD-${12 + busNum}-89-MB`,
+                          isLive: running,
+                          onSelect: () => {
+                            setSelectedKidId(k.id);
+                            setParentTrackingView(true);
+                          },
+                        };
+                      })
+                  ).map((card) => {
+                    const initials = card.name
+                      .trim()
+                      .split(/\s+/)
+                      .slice(0, 2)
+                      .map((p) => p[0] ?? "")
+                      .join("")
+                      .toUpperCase();
+                    const telHref = card.driverPhone
+                      ? `tel:${card.driverPhone.replace(/\s+/g, "")}`
+                      : null;
+
+                    return (
+                      <div
+                        key={card.key}
+                        className="rounded-2xl bg-white border border-zinc-200/90 shadow-sm p-3.5 space-y-3"
+                      >
+                        {/* Top row: Child avatar + Name + Status */}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-11 h-11 rounded-full overflow-hidden border border-zinc-200 bg-[#e11d2e]/10 text-[#e11d2e] grid place-items-center text-xs font-black shrink-0">
+                              {card.photoUrl ? (
+                                <img
+                                  src={card.photoUrl}
+                                  alt={card.name}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                initials
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-sm font-black text-zinc-950 truncate leading-tight">
+                                {card.name}
+                              </div>
+                              <div className="text-[10px] text-zinc-500 font-medium truncate">
+                                {card.routeCode} · {card.stop}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div
+                              className={`text-[10px] font-bold ${
+                                card.isLive ? "text-emerald-600" : "text-zinc-500"
+                              }`}
+                            >
+                              {card.statusLabel}
+                            </div>
+                            <span className="mt-0.5 inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[9px] font-mono font-black text-emerald-800">
+                              <KeyRound className="w-2.5 h-2.5" />
+                              <span>PIN {card.pin}</span>
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Middle 3-node journey bar */}
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <div className="w-6 h-6 rounded-full bg-red-50 border border-red-200 text-red-600 grid place-items-center shrink-0">
+                              <MapPin className="w-3 h-3" />
+                            </div>
+                            <div className="flex-1 h-1 rounded-full bg-zinc-200 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-amber-400 transition-all duration-300"
+                                style={{ width: `${Math.min(100, card.progressPct * 2)}%` }}
+                              />
+                            </div>
+                            <div className="w-6 h-6 rounded-md bg-zinc-100 border border-zinc-200 text-zinc-700 grid place-items-center shrink-0">
+                              <Bus className="w-3 h-3" />
+                            </div>
+                            <div className="flex-1 h-1 rounded-full bg-zinc-200 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                                style={{ width: `${Math.max(0, (card.progressPct - 50) * 2)}%` }}
+                              />
+                            </div>
+                            <div className="w-6 h-6 rounded-md bg-zinc-900 border border-zinc-900 text-white grid place-items-center shrink-0">
+                              <Building2 className="w-3 h-3" />
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between text-[9px] font-bold text-zinc-500 font-mono">
+                            <span>{card.startTime}</span>
+                            <span className="truncate font-sans text-zinc-400 px-1">{card.school}</span>
+                            <span>{card.endTime}</span>
+                          </div>
+                        </div>
+
+                        {/* Bottom 2-column Driver + Call | Bus + Track */}
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2 flex flex-col justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="w-7 h-7 rounded-full overflow-hidden bg-zinc-900 text-white grid place-items-center shrink-0">
+                                {card.driverPhotoUrl ? (
+                                  <img
+                                    src={card.driverPhotoUrl}
+                                    alt={card.driverName}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <User className="w-3.5 h-3.5" />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-[9px] text-zinc-400 font-semibold leading-none">
+                                  Motorista
+                                </div>
+                                <div className="text-[11px] font-black text-zinc-900 truncate mt-0.5">
+                                  {card.driverName}
+                                </div>
+                              </div>
+                            </div>
+                            {telHref ? (
+                              <a
+                                href={telHref}
+                                onClick={() => notify(`A ligar para ${card.driverName}...`, "info")}
+                                className="w-full rounded-lg bg-[#e11d2e] hover:bg-[#c81827] text-white py-1.5 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
+                              >
+                                <Phone className="w-3 h-3" />
+                                <span>Ligar</span>
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled
+                                className="w-full rounded-lg bg-zinc-200 text-zinc-400 py-1.5 text-[11px] font-bold"
+                              >
+                                Sem contacto
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2 flex flex-col justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 grid place-items-center shrink-0">
+                                <Bus className="w-3.5 h-3.5" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-[9px] text-zinc-400 font-semibold leading-none">
+                                  Autocarro
+                                </div>
+                                <div className="text-[11px] font-black text-zinc-900 truncate mt-0.5">
+                                  {card.busLabel}
+                                </div>
+                                {card.busPlate && (
+                                  <div className="text-[8px] font-mono text-zinc-500 truncate">
+                                    {card.busPlate}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={card.onSelect}
+                              className="w-full rounded-lg bg-[#16a34a] hover:bg-[#15803d] text-white py-1.5 text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition"
+                            >
+                              <Navigation className="w-3 h-3" />
+                              <span>Rastrear</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {activeTab === "home" && parentTrackingView && (
                 <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
                   {/* Full-Screen Live Map */}
                   <div className="absolute inset-0 z-0">
                     <LuandaMap
                       progress={parentTelemetry.progress}
                       busLatLng={parentTelemetry.latLng}
-                      showBusMarker={parentTelemetry.hasRecentLocation}
+                      showBusMarker={parentTelemetry.hasRecentLocation || guardianStudents.length === 0}
                       emergency={!!emergency}
                       route={currentRoute}
                       routeCode={activeRouteCode}
@@ -1645,74 +1942,52 @@ export function NativeMobileApp({
                     />
                   </div>
 
-                  {/* Floating Top Bar: Corridors + Kid Toggle + Live Alerts */}
-                  <div className="relative z-10 px-2.5 pt-2.5 space-y-2 pointer-events-none">
-                    <div className="flex items-center gap-1.5 justify-between pointer-events-auto">
-                      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
-                        {apiRoutes.map((r) => (
-                          <button
-                            key={r.id}
-                            onClick={() => {
-                              setSelectedRouteCode(r.code);
-                              setProximityAlert((p) => ({ ...p, visible: false }));
-                              notify(`Corredor alterado para ${r.name}`, "info");
-                            }}
-                            className={`px-2.5 py-1 rounded-full text-[10px] font-bold whitespace-nowrap transition cursor-pointer shadow-sm backdrop-blur-md ${
-                              activeRouteCode.toUpperCase() === r.code.toUpperCase()
-                                ? "bg-[#09090b] text-white ring-1 ring-white/20"
-                                : "bg-white/90 text-zinc-900 border border-zinc-200/80 hover:bg-white"
-                            }`}
-                          >
-                            {r.code}
-                          </button>
-                        ))}
-                      </div>
-
-                      <div className="flex items-center gap-1 bg-white/90 backdrop-blur-md p-0.5 rounded-full border border-zinc-200/80 shadow-sm shrink-0">
-                        {guardianStudents.length > 0
-                          ? guardianStudents.slice(0, 2).map((k) => (
-                              <button
-                                key={k.id}
-                                onClick={() => setSelectedBackendStudentId(k.id)}
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition cursor-pointer ${
-                                  activeBackendStudent?.id === k.id
-                                    ? "bg-[#e11d2e] text-white shadow-xs"
-                                    : "text-zinc-600 hover:text-zinc-950"
-                                }`}
-                              >
-                                {k.fullName.split(" ")[0]}
-                              </button>
-                            ))
-                          : students.slice(0, 2).map((k) => (
-                              <button
-                                key={k.id}
-                                onClick={() => setSelectedKidId(k.id)}
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition cursor-pointer ${
-                                  selectedKidId === k.id
-                                    ? "bg-[#e11d2e] text-white shadow-xs"
-                                    : "text-zinc-600 hover:text-zinc-950"
-                                }`}
-                              >
-                                {k.name.split(" ")[0]}
-                              </button>
-                            ))}
-                      </div>
-                    </div>
-
-                    {!parentTelemetry.hasRecentLocation && (
-                      <div className="pointer-events-auto rounded-2xl bg-[#09090b]/90 backdrop-blur-md text-white border border-white/15 px-3 py-2 text-xs shadow-lg flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-[10px] font-black uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                            <WifiOff className="w-3 h-3 shrink-0" />
-                            <span>Localização indisponível</span>
-                          </div>
-                          <div className="text-[11px] text-zinc-300 truncate tabular-nums">
-                            Última atualização: {parentTelemetry.lastUpdateLabel}
-                          </div>
+                  {/* Floating Top Dark-Green ETA Banner (matches screenshot) */}
+                  <div className="relative z-10 bg-emerald-950/88 backdrop-blur-md text-white px-3 py-2 border-b border-white/15">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSheetExpanded(false);
+                            setParentTrackingView(false);
+                          }}
+                          className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 grid place-items-center text-white cursor-pointer"
+                          title="Voltar aos Meus Educandos"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                        <div className="w-7 h-7 rounded-lg bg-white/10 grid place-items-center text-emerald-300">
+                          <Bus className="w-3.5 h-3.5" />
                         </div>
                       </div>
-                    )}
 
+                      <div className="text-center min-w-0 flex-1">
+                        <div className="text-xs font-black tracking-tight leading-tight truncate">
+                          {parentTelemetry.hasRecentLocation && parentTelemetry.etaMinutes != null
+                            ? `ETA ${parentTelemetry.etaMinutes} min · ${activeRouteCode || "ROTA"}`
+                            : running
+                              ? `Em rota · ${activeRouteCode || "ROTA"}`
+                              : `${activeRouteCode || "ROTA"} · A aguardar GPS`}
+                        </div>
+                        <div className="text-[10px] text-emerald-200/90 truncate mt-0.5">
+                          {parentStopName} · {parentTelemetry.hasRecentLocation ? "Atualizado agora" : parentTelemetry.lastUpdateLabel}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setShareModalOpen(true)}
+                        className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 grid place-items-center text-white shrink-0 cursor-pointer"
+                        title="Partilhar viagem"
+                      >
+                        <Building2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Floating alerts strip */}
+                  <div className="relative z-10 px-2.5 pt-2 space-y-1.5 pointer-events-none">
                     {/* Floating SOS Banner */}
                     {emergency && (
                       <div className="pointer-events-auto rounded-2xl bg-[#e11d2e]/95 backdrop-blur-md text-white px-3 py-2 text-xs font-bold flex items-center justify-between shadow-lg border border-white/20">
@@ -1764,49 +2039,145 @@ export function NativeMobileApp({
                               ? `Alerta na via: ${activeHazard} (+5 min)`
                               : `Motorista reportou +${delay} min de atraso no corredor.`}
                           </div>
-                          {parentTelemetry.isDelayed && parentTelemetry.delayNote && (
-                            <div className="text-[10px] font-normal text-amber-200 truncate mt-0.5">
-                              Nota: {parentTelemetry.delayNote}
-                            </div>
-                          )}
                         </div>
                       </div>
                     )}
                   </div>
 
-                  {/* Floating Map Actions: Safety Share */}
-                  <div className="mt-auto self-end mr-3 mb-2 relative z-10 flex items-center gap-1.5">
+                  {/* Right-edge floating action buttons (Locate, Home, Alert, More) */}
+                  <div className="mt-auto shrink-0 self-end mr-2.5 mb-2.5 relative z-10 flex flex-col gap-1.5">
                     <button
-                      onClick={() => setShareModalOpen(true)}
-                      className="bg-white/95 backdrop-blur-md text-zinc-950 px-2.5 py-1.5 rounded-full text-[10px] font-bold shadow-lg border border-zinc-200 hover:bg-white active:scale-95 transition cursor-pointer inline-flex items-center gap-1"
-                      title="Partilhar Viagem ao Vivo com Familiar"
+                      type="button"
+                      onClick={() => notify("Mapa focado na posição do autocarro.", "info")}
+                      className="w-9 h-9 rounded-full bg-white text-zinc-800 shadow-lg border border-zinc-200 grid place-items-center hover:bg-zinc-50 active:scale-95 transition cursor-pointer"
+                      title="Focar no autocarro"
                     >
-                      <Share2 className="w-3 h-3 text-[#e11d2e]" />
-                      <span>Partilhar</span>
+                      <Crosshair className="w-4 h-4" />
                     </button>
-                  </div>
-
-                  {/* Expandable Uber/Yango Bottom Sheet */}
-                  <div
-                    className={`relative z-20 bg-white text-zinc-950 rounded-t-[26px] shadow-[0_-12px_32px_rgba(0,0,0,0.22)] border-t border-zinc-200 flex flex-col transition-all duration-300 ${
-                      sheetExpanded ? "max-h-[78%]" : "max-h-[48%]"
-                    }`}
-                  >
-                    {/* Drag Handle */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSheetExpanded(false);
+                        setParentTrackingView(false);
+                      }}
+                      className="w-9 h-9 rounded-full bg-white text-zinc-800 shadow-lg border border-zinc-200 grid place-items-center hover:bg-zinc-50 active:scale-95 transition cursor-pointer"
+                      title="Voltar aos Meus Educandos"
+                    >
+                      <Home className="w-4 h-4" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => setSheetExpanded((v) => !v)}
-                      className="w-full pt-2.5 pb-1.5 flex flex-col items-center gap-1 shrink-0 cursor-pointer"
-                      aria-label={sheetExpanded ? "Recolher painel" : "Expandir painel"}
+                      className={`w-9 h-9 rounded-full shadow-lg border grid place-items-center active:scale-95 transition cursor-pointer ${
+                        sheetExpanded
+                          ? "bg-[#16a34a] text-white border-[#15803d]"
+                          : "bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50"
+                      }`}
+                      title="Mais detalhes"
                     >
-                      <span className="w-10 h-1 rounded-full bg-zinc-300" />
-                      <span className="text-[9px] font-bold uppercase tracking-wider text-zinc-400">
-                        {sheetExpanded ? "Toque para recolher" : "Toque para expandir"}
-                      </span>
+                      <MoreHorizontal className="w-4 h-4" />
                     </button>
+                  </div>
 
-                    {/* Pinned Peek Summary */}
-                    <div className="px-4 pb-3 border-b border-zinc-100 shrink-0 space-y-2.5">
+                  {/* Overlapping Child Avatar Bottom Sheet (matches screenshot) */}
+                  <div
+                    className={`relative z-20 px-2 pb-2 flex flex-col gap-1.5 min-h-0 transition-all duration-300 ${
+                      sheetExpanded ? "max-h-[76%]" : "shrink-0"
+                    }`}
+                  >
+                    {/* Card 1: Overlapping circular child avatar + name + tracking started time */}
+                    <div className="relative bg-white text-zinc-950 rounded-2xl shadow-[0_6px_22px_rgba(0,0,0,0.2)] border border-zinc-200/90 px-3 pt-2 pb-2.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setSheetExpanded((v) => !v)}
+                        className="mx-auto mb-1 block w-9 h-1 rounded-full bg-zinc-300 cursor-pointer"
+                        aria-label={sheetExpanded ? "Recolher painel" : "Expandir painel"}
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="-mt-9 w-14 h-14 rounded-full overflow-hidden border-[3px] border-white bg-zinc-100 text-[#e11d2e] shadow-md grid place-items-center text-sm font-black shrink-0 ring-1 ring-zinc-200">
+                            {activeBackendStudent?.photoUrl ? (
+                              <img
+                                src={activeBackendStudent.photoUrl}
+                                alt={parentStudentName}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              parentStudentName
+                                .trim()
+                                .split(/\s+/)
+                                .slice(0, 2)
+                                .map((p) => p[0] ?? "")
+                                .join("")
+                                .toUpperCase()
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-black text-zinc-950 truncate leading-tight">
+                              {parentStudentName}
+                            </div>
+                            <div className="text-[10px] text-zinc-500 font-semibold truncate">
+                              {activeRouteCode || "ROTA"} · PIN {parentPickupPin}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <div className="text-[9px] font-bold text-emerald-600 leading-tight">
+                            Rastreio iniciado às
+                          </div>
+                          <div className="text-[11px] font-black font-mono text-zinc-900 mt-0.5">
+                            06:30 AM
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Card 2: 3-node journey timeline + current stop + expandable details */}
+                    <div
+                      onTouchMove={(e) => e.stopPropagation()}
+                      onWheel={(e) => e.stopPropagation()}
+                      className={`bg-white text-zinc-950 rounded-2xl shadow-[0_6px_22px_rgba(0,0,0,0.18)] border border-zinc-200/90 px-3 py-2.5 flex flex-col touch-pan-y overscroll-contain ${
+                        sheetExpanded ? "flex-1 min-h-0 overflow-y-auto" : "shrink-0"
+                      }`}
+                    >
+                      <div className="space-y-1.5 shrink-0">
+                        <div className="flex items-center gap-1.5">
+                          <div className="w-6 h-6 rounded-full bg-red-50 border-2 border-red-600 text-red-600 grid place-items-center text-[10px] font-black shrink-0">
+                            P
+                          </div>
+                          <div className="flex-1 h-1 rounded-full bg-zinc-200 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-amber-400 transition-all duration-300"
+                              style={{ width: `${Math.min(100, journeyStep * 33)}%` }}
+                            />
+                          </div>
+                          <div className="w-6 h-6 rounded-md bg-zinc-100 border border-zinc-300 text-zinc-700 grid place-items-center shrink-0">
+                            <Bus className="w-3 h-3" />
+                          </div>
+                          <div className="flex-1 h-1 rounded-full bg-zinc-200 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                              style={{ width: `${Math.max(0, (journeyStep - 2) * 50)}%` }}
+                            />
+                          </div>
+                          <div className="w-6 h-6 rounded-md bg-zinc-100 border border-zinc-300 text-zinc-700 grid place-items-center shrink-0">
+                            <Building2 className="w-3 h-3" />
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between text-[9px] font-bold text-zinc-800 font-mono">
+                          <span>06:30</span>
+                          <span className="font-sans text-zinc-500 truncate px-1">{parentSchoolName}</span>
+                          <span>{parentTelemetry.arrivalHHMM ?? "07:15"}</span>
+                        </div>
+                        <div className="flex items-center gap-1 text-[10px] text-zinc-600 pt-1 border-t border-zinc-100">
+                          <MapPin className="w-3 h-3 text-zinc-400 shrink-0" />
+                          <span className="truncate font-medium">{parentStopName} · {parentSchoolName}</span>
+                        </div>
+                      </div>
+
+                      {/* Pinned Peek Summary (shown when expanded via drag handle or •••) */}
+                      <div className={`${sheetExpanded ? "mt-2.5 pt-2.5 border-t border-zinc-100" : "hidden"} shrink-0 space-y-2.5`}>
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
@@ -1941,8 +2312,8 @@ export function NativeMobileApp({
                       </div>
                     </div>
 
-                    {/* Scrollable Expanded Details */}
-                    <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-2.5">
+                    {/* Expanded Details (single scroll flow inside Card 2) */}
+                    <div className={`${sheetExpanded ? "pt-3 space-y-2.5" : "hidden"}`}>
                       {/* Post-Trip Rating Card (Uber-style after delivery or school arrival) */}
                       {(progress >= 1 || currentKid.droppedOff) && (
                         <div className="rounded-2xl bg-zinc-950 text-white p-3.5 space-y-2.5 shadow-md">
@@ -2077,8 +2448,8 @@ export function NativeMobileApp({
                         </div>
                       </div>
 
-                      {/* Action Buttons */}
-                      <div className="grid grid-cols-2 gap-2">
+                      {/* Action Button */}
+                      <div className="grid grid-cols-1 gap-2">
                         <button
                           onClick={() => setAbsenceModalOpen(true)}
                           className="rounded-xl border border-zinc-200 bg-white py-2.5 px-3 text-xs font-bold text-zinc-900 shadow-2xs hover:bg-zinc-50 active:scale-[0.98] transition cursor-pointer inline-flex items-center justify-center gap-1.5"
@@ -2086,16 +2457,10 @@ export function NativeMobileApp({
                           <CalendarOff className="w-3.5 h-3.5 text-[#e11d2e]" />
                           <span>Reportar Ausência</span>
                         </button>
-                        <button
-                          onClick={() => setActiveTab("billing")}
-                          className="rounded-xl bg-[#09090b] py-2.5 px-3 text-xs font-bold text-white shadow-2xs hover:bg-zinc-800 active:scale-[0.98] transition cursor-pointer inline-flex items-center justify-center gap-1.5"
-                        >
-                          <CreditCard className="w-3.5 h-3.5" />
-                          <span>Mensalidade (MCX)</span>
-                        </button>
                       </div>
                     </div>
                   </div>
+                </div>
                 </div>
               )}
 
@@ -3303,15 +3668,17 @@ export function NativeMobileApp({
             </>
           )}
 
-          {/* Universal SOS Emergency Button on Bottom Bar */}
-          <button
-            onClick={() => setSosOpen(true)}
-            className="flex-1 min-w-0 flex flex-col items-center justify-center py-1 px-1 rounded-xl text-destructive hover:opacity-90 active:scale-95 transition cursor-pointer select-none"
-            title="Emergência SOS MôBus"
-          >
-            <ShieldAlert className="w-[18px] h-[18px] animate-pulse" />
-            <span className="text-[10px] font-black tracking-tight mt-0.5">SOS</span>
-          </button>
+          {/* Driver-only SOS Emergency Button on Bottom Bar */}
+          {role === "driver" && (
+            <button
+              onClick={() => setSosOpen(true)}
+              className="flex-1 min-w-0 flex flex-col items-center justify-center py-1 px-1 rounded-xl text-destructive hover:opacity-90 active:scale-95 transition cursor-pointer select-none"
+              title="Emergência SOS MôBus"
+            >
+              <ShieldAlert className="w-[18px] h-[18px] animate-pulse" />
+              <span className="text-[10px] font-black tracking-tight mt-0.5">SOS</span>
+            </button>
+          )}
         </nav>
 
         {/* INTERACTIVE ROLE TUTORIAL MODAL */}
@@ -3701,8 +4068,8 @@ export function NativeMobileApp({
           busPlate={activeBusPlate}
         />
 
-        {/* SOS EMERGENCY MODAL */}
-        {sosOpen && (
+        {/* SOS EMERGENCY MODAL (Driver Only) */}
+        {sosOpen && role === "driver" && (
           <div className="absolute inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end justify-center">
             <div
               className={`w-full max-w-md rounded-t-3xl p-5 animate-in slide-in-from-bottom shadow-2xl border-t ${

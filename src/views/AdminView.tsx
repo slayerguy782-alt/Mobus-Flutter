@@ -91,6 +91,7 @@ import {
 
 export type AdminTab =
   | "Painel"
+  | "Escolas"
   | "Contratos"
   | "Frota"
   | "Rotas & Escalas"
@@ -104,6 +105,7 @@ export type AdminTab =
 
 const ADMIN_TABS: Array<{ id: AdminTab; Icon: LucideIcon; desc: string }> = [
   { id: "Painel", Icon: LayoutDashboard, desc: "Visão Geral das Operações" },
+  { id: "Escolas", Icon: Building2, desc: "Motoristas, Alunos & Encarregados por Escola" },
   { id: "Contratos", Icon: FileSignature, desc: "Pedidos, Escolas & Contratos" },
   { id: "Frota", Icon: Bus, desc: "Proprietários, Autocarros & Alocação" },
   { id: "Rotas & Escalas", Icon: CalendarClock, desc: "Corredores, Paragens & Escalas" },
@@ -220,6 +222,8 @@ interface AdminOverviewData {
     currentJourneyState: string;
     pinPolicy: string;
     maskedPin: string;
+    guardianUid?: string | null;
+    guardianEmail?: string | null;
     guardianName: string;
     guardianPhone: string;
   }>;
@@ -350,6 +354,7 @@ export function AdminView({ onNavigate }: AdminViewProps) {
   const [search, setSearch] = useState("");
   const [selectedSimRouteCode, setSelectedSimRouteCode] = useState<string>("ROTA-A");
   const [selectedSchoolFilter, setSelectedSchoolFilter] = useState<"all" | number>("all");
+  const [selectedAdminSchoolId, setSelectedAdminSchoolId] = useState<number | null>(null);
   const [fleetStatusFilter, setFleetStatusFilter] = useState<"all" | "active" | "available" | "maintenance">("all");
   const [fleetTripFilter, setFleetTripFilter] = useState<"all" | "active" | "delayed" | "idle">("all");
   const [fleetRouteFilter, setFleetRouteFilter] = useState<string>("all");
@@ -1262,10 +1267,14 @@ export function AdminView({ onNavigate }: AdminViewProps) {
           password: newUserPassword.trim() || undefined,
           primaryRole: newUserRole,
           schoolId:
-            (newUserRole === "school_admin" || (newUserRole === "driver" && newUserDriverEmployer === "school")) &&
+            (newUserRole === "school_admin" ||
+              newUserRole === "parent_guardian" ||
+              (newUserRole === "driver" && newUserDriverEmployer === "school")) &&
             newUserSchoolId
               ? Number(newUserSchoolId)
-              : null,
+              : newUserRole === "parent_guardian" && newUserStudentId
+                ? (overview?.students.find((s) => s.id === Number(newUserStudentId))?.schoolId ?? null)
+                : null,
           employerType: newUserRole === "driver" ? newUserDriverEmployer : undefined,
           studentId: newUserRole === "parent_guardian" && newUserStudentId ? Number(newUserStudentId) : null,
         }),
@@ -3575,6 +3584,396 @@ export function AdminView({ onNavigate }: AdminViewProps) {
             </div>
           )}
 
+          {/* ================= ESCOLAS (AGRUPADO) ================= */}
+          {tab === "Escolas" && (() => {
+            const schools = overview?.schools ?? [];
+            const activeSchool =
+              schools.find((s) => s.id === selectedAdminSchoolId) ?? schools[0] ?? null;
+            const activeSchoolId = activeSchool ? Number(activeSchool.id) : null;
+
+            const schoolParents = activeSchoolId
+              ? (overview?.staffUsers ?? []).filter(
+                  (u) => u.primaryRole === "parent_guardian" && Number(u.schoolId) === activeSchoolId
+                )
+              : [];
+            const schoolStudents = activeSchoolId
+              ? (overview?.students ?? []).filter((st) => Number(st.schoolId) === activeSchoolId)
+              : [];
+            const schoolDrivers = activeSchoolId
+              ? (overview?.drivers ?? []).filter((d) => Number(d.employerSchoolId) === activeSchoolId)
+              : [];
+            const schoolVehicles = activeSchoolId
+              ? (overview?.vehicles ?? []).filter((v) => Number(v.assignedSchoolId) === activeSchoolId)
+              : [];
+
+            return (
+              <div className="space-y-6">
+                <div className="flex flex-wrap justify-between items-center gap-3">
+                  <div>
+                    <div className="text-sm font-black text-white">Gestão por Escola</div>
+                    <div className="text-xs text-slide-dim">
+                      Visualize e gira encarregados, alunos, motoristas e viaturas agrupados por instituição.
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeSchool && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewUserRole("parent_guardian");
+                          setNewUserSchoolId(activeSchool.id);
+                          setNewUserStudentId("");
+                          setUserModalOpen(true);
+                        }}
+                        className="rounded-xl bg-slide-accent text-white px-4 py-2 font-bold text-xs cursor-pointer inline-flex items-center gap-2"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>Criar Encarregado nesta Escola</span>
+                      </button>
+                    )}
+                    {onNavigate && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate("school")}
+                        className="rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white px-4 py-2 font-bold text-xs cursor-pointer inline-flex items-center gap-2"
+                      >
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                        <span>Abrir no Portal Escolar</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {schools.length === 0 ? (
+                  <Card title="Escolas Registadas (0)">
+                    <div className="text-xs text-slide-dim">
+                      Nenhuma escola registada ainda. Aprove um pedido ou crie um contrato na aba Contratos.
+                    </div>
+                  </Card>
+                ) : (
+                  <>
+                    {/* School selector grid */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {schools.map((sc) => {
+                        const sId = Number(sc.id);
+                        const isSelected = activeSchoolId === sId;
+                        const pCount = (overview?.staffUsers ?? []).filter(
+                          (u) => u.primaryRole === "parent_guardian" && Number(u.schoolId) === sId
+                        ).length;
+                        const stCount = (overview?.students ?? []).filter(
+                          (st) => Number(st.schoolId) === sId
+                        ).length;
+                        const dCount = (overview?.drivers ?? []).filter(
+                          (d) => Number(d.employerSchoolId) === sId
+                        ).length;
+                        const vCount = (overview?.vehicles ?? []).filter(
+                          (v) => Number(v.assignedSchoolId) === sId
+                        ).length;
+
+                        return (
+                          <button
+                            key={sc.id}
+                            type="button"
+                            onClick={() => setSelectedAdminSchoolId(sId)}
+                            className={`text-left rounded-2xl p-4 border transition cursor-pointer ${
+                              isSelected
+                                ? "bg-slide-accent/15 border-slide-accent shadow-lg shadow-slide-accent/10"
+                                : "bg-slide-bg border-white/10 hover:border-white/25"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-black text-white text-sm truncate">{sc.name}</div>
+                                <div className="text-[11px] text-slide-dim mt-0.5 truncate">{sc.municipality}</div>
+                              </div>
+                              <Building2
+                                className={`w-4 h-4 shrink-0 ${isSelected ? "text-slide-accent" : "text-slide-dim"}`}
+                              />
+                            </div>
+                            <div className="mt-3 grid grid-cols-4 gap-1.5 text-[10px]">
+                              <div className="rounded-lg bg-white/5 px-2 py-1 text-center">
+                                <div className="font-black text-white font-mono">{pCount}</div>
+                                <div className="text-slide-dim">Pais</div>
+                              </div>
+                              <div className="rounded-lg bg-white/5 px-2 py-1 text-center">
+                                <div className="font-black text-white font-mono">{stCount}</div>
+                                <div className="text-slide-dim">Alunos</div>
+                              </div>
+                              <div className="rounded-lg bg-white/5 px-2 py-1 text-center">
+                                <div className="font-black text-white font-mono">{dCount}</div>
+                                <div className="text-slide-dim">Mot.</div>
+                              </div>
+                              <div className="rounded-lg bg-white/5 px-2 py-1 text-center">
+                                <div className="font-black text-white font-mono">{vCount}</div>
+                                <div className="text-slide-dim">Viaturas</div>
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {activeSchool && (
+                      <>
+                        {/* Compact KPI strip for selected school */}
+                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                          <div className="rounded-2xl bg-slide-bg border border-white/10 p-4 flex items-center gap-3">
+                            <div className="w-9 h-9 rounded-xl bg-slide-accent/15 text-slide-accent flex items-center justify-center">
+                              <Users className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <div className="text-[11px] text-slide-dim font-semibold">Encarregados</div>
+                              <div className="text-xl font-black text-white font-mono">{schoolParents.length}</div>
+                            </div>
+                          </div>
+                          <div className="rounded-2xl bg-slide-bg border border-white/10 p-4 flex items-center gap-3">
+                            <div className="w-9 h-9 rounded-xl bg-slide-ok/15 text-slide-ok flex items-center justify-center">
+                              <GraduationCap className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <div className="text-[11px] text-slide-dim font-semibold">Alunos</div>
+                              <div className="text-xl font-black text-white font-mono">{schoolStudents.length}</div>
+                            </div>
+                          </div>
+                          <div className="rounded-2xl bg-slide-bg border border-white/10 p-4 flex items-center gap-3">
+                            <div className="w-9 h-9 rounded-xl bg-sky-500/15 text-sky-400 flex items-center justify-center">
+                              <UserCheck className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <div className="text-[11px] text-slide-dim font-semibold">Motoristas</div>
+                              <div className="text-xl font-black text-white font-mono">{schoolDrivers.length}</div>
+                            </div>
+                          </div>
+                          <div className="rounded-2xl bg-slide-bg border border-white/10 p-4 flex items-center gap-3">
+                            <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
+                              <Bus className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <div className="text-[11px] text-slide-dim font-semibold">Viaturas</div>
+                              <div className="text-xl font-black text-white font-mono">{schoolVehicles.length}</div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 1. Encarregados da Escola */}
+                        <Card title={`Encarregados — ${activeSchool.name} (${schoolParents.length})`}>
+                          {schoolParents.length === 0 ? (
+                            <div className="text-xs text-slide-dim flex flex-wrap items-center justify-between gap-3">
+                              <span>Ainda não existem encarregados vinculados a esta escola.</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setNewUserRole("parent_guardian");
+                                  setNewUserSchoolId(activeSchool.id);
+                                  setNewUserStudentId("");
+                                  setUserModalOpen(true);
+                                }}
+                                className="rounded-lg bg-slide-accent/20 text-slide-accent hover:bg-slide-accent/30 px-3 py-1.5 font-bold text-[11px] cursor-pointer inline-flex items-center gap-1.5"
+                              >
+                                <UserPlus className="w-3.5 h-3.5" />
+                                <span>Criar primeiro encarregado</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-xs">
+                                <thead className="text-[10px] uppercase tracking-wider text-slide-dim border-b border-white/10">
+                                  <tr>
+                                    <th className="py-2 pr-3">Encarregado</th>
+                                    <th className="py-2 px-3">Contacto</th>
+                                    <th className="py-2 px-3">Educandos Vinculados</th>
+                                    <th className="py-2 px-3">Estado</th>
+                                    <th className="py-2 pl-3 text-right">Ações</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-white/5">
+                                  {schoolParents.map((p) => {
+                                    const linked = schoolStudents.filter(
+                                      (st) => st.guardianUid && st.guardianUid === p.uid
+                                    );
+                                    return (
+                                      <tr key={p.uid} className="hover:bg-white/[0.02]">
+                                        <td className="py-2.5 pr-3 font-bold text-white">{p.fullName}</td>
+                                        <td className="py-2.5 px-3 text-slide-dim">
+                                          <div>{p.email}</div>
+                                          {p.phone && <div className="font-mono text-[11px]">{p.phone}</div>}
+                                        </td>
+                                        <td className="py-2.5 px-3">
+                                          {linked.length === 0 ? (
+                                            <span className="text-[11px] text-slide-dim">Sem educando vinculado</span>
+                                          ) : (
+                                            <div className="flex flex-wrap gap-1">
+                                              {linked.map((st) => (
+                                                <span
+                                                  key={st.id}
+                                                  className="rounded-md bg-slide-accent/15 text-slide-accent px-2 py-0.5 text-[10px] font-semibold"
+                                                >
+                                                  {st.fullName}
+                                                </span>
+                                              ))}
+                                            </div>
+                                          )}
+                                        </td>
+                                        <td className="py-2.5 px-3">
+                                          <span
+                                            className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                              p.active
+                                                ? "bg-slide-ok/15 text-slide-ok"
+                                                : "bg-red-500/15 text-red-300"
+                                            }`}
+                                          >
+                                            {p.active ? "Ativa" : "Suspensa"}
+                                          </span>
+                                        </td>
+                                        <td className="py-2.5 pl-3 text-right">
+                                          {capabilities.canManageRbac ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => void handleToggleUserStatus(p.id, !p.active)}
+                                              className="px-2.5 py-1 rounded-lg bg-slide-bg border border-white/15 text-[10px] font-semibold cursor-pointer hover:bg-white/10 inline-flex items-center gap-1"
+                                            >
+                                              <Power className="w-3 h-3" />
+                                              <span>{p.active ? "Suspender" : "Reativar"}</span>
+                                            </button>
+                                          ) : (
+                                            <span className="text-[10px] text-slide-dim">Gerido na escola</span>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </Card>
+
+                        {/* 2. Alunos da Escola */}
+                        <Card title={`Alunos — ${activeSchool.name} (${schoolStudents.length})`}>
+                          {schoolStudents.length === 0 ? (
+                            <div className="text-xs text-slide-dim">
+                              Sem alunos registados nesta escola ainda.
+                            </div>
+                          ) : (
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-xs">
+                                <thead className="text-[10px] uppercase tracking-wider text-slide-dim border-b border-white/10">
+                                  <tr>
+                                    <th className="py-2 pr-3">Aluno</th>
+                                    <th className="py-2 px-3">Rota / Paragem</th>
+                                    <th className="py-2 px-3">Encarregado</th>
+                                    <th className="py-2 px-3">Estado Viagem</th>
+                                    <th className="py-2 pl-3 text-right">PIN</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-white/5">
+                                  {schoolStudents.map((st) => (
+                                    <tr key={st.id} className="hover:bg-white/[0.02]">
+                                      <td className="py-2.5 pr-3 font-bold text-white">{st.fullName}</td>
+                                      <td className="py-2.5 px-3 text-slide-dim">
+                                        <span className="font-mono text-slide-accent">{st.routeCode}</span> · {st.stopName}
+                                      </td>
+                                      <td className="py-2.5 px-3 text-slide-dim">
+                                        <div className="text-white font-semibold">{st.guardianName || "Não definido"}</div>
+                                        <div className="text-[11px] font-mono">
+                                          {st.guardianPhone}
+                                          {st.guardianEmail ? ` · ${st.guardianEmail}` : ""}
+                                        </div>
+                                      </td>
+                                      <td className="py-2.5 px-3">
+                                        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white">
+                                          {translateTripState(st.currentJourneyState)}
+                                        </span>
+                                      </td>
+                                      <td className="py-2.5 pl-3 text-right font-mono text-slide-dim">
+                                        {st.maskedPin}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </Card>
+
+                        {/* 3. Motoristas da Escola */}
+                        <Card title={`Motoristas — ${activeSchool.name} (${schoolDrivers.length})`}>
+                          {schoolDrivers.length === 0 ? (
+                            <div className="text-xs text-slide-dim">
+                              Sem motoristas próprios registados nesta escola ainda.
+                            </div>
+                          ) : (
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-xs">
+                                <thead className="text-[10px] uppercase tracking-wider text-slide-dim border-b border-white/10">
+                                  <tr>
+                                    <th className="py-2 pr-3">Motorista</th>
+                                    <th className="py-2 px-3">Contacto / Carta</th>
+                                    <th className="py-2 px-3">Viatura / Rota</th>
+                                    <th className="py-2 px-3">Verificação</th>
+                                    <th className="py-2 pl-3 text-right">Login</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-white/5">
+                                  {schoolDrivers.map((d) => {
+                                    const assignedBus = schoolVehicles.find(
+                                      (v) => Number(v.assignedDriverId) === Number(d.id)
+                                    );
+                                    return (
+                                      <tr key={d.id} className="hover:bg-white/[0.02]">
+                                        <td className="py-2.5 pr-3 font-bold text-white">{d.fullName}</td>
+                                        <td className="py-2.5 px-3 text-slide-dim">
+                                          <div className="font-mono">{d.phone}</div>
+                                          <div className="text-[11px]">Cat. {d.licenceCategory} · {d.licenceNumber}</div>
+                                        </td>
+                                        <td className="py-2.5 px-3 text-slide-dim">
+                                          {assignedBus ? (
+                                            <span>
+                                              <span className="font-mono text-white">#{assignedBus.fleetNumber}</span> ({assignedBus.plate}) ·{" "}
+                                              <span className="font-mono text-slide-accent">{assignedBus.routeCode || "—"}</span>
+                                            </span>
+                                          ) : (
+                                            <span>Sem viatura atribuída</span>
+                                          )}
+                                        </td>
+                                        <td className="py-2.5 px-3">
+                                          <span
+                                            className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                              d.verificationStatus === "verified" || d.verificationStatus === "approved"
+                                                ? "bg-slide-ok/15 text-slide-ok"
+                                                : "bg-amber-500/15 text-amber-300"
+                                            }`}
+                                          >
+                                            {d.verificationStatus}
+                                          </span>
+                                        </td>
+                                        <td className="py-2.5 pl-3 text-right">
+                                          <span
+                                            className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                              d.hasLogin
+                                                ? "bg-sky-500/15 text-sky-300"
+                                                : "bg-white/10 text-slide-dim"
+                                            }`}
+                                          >
+                                            {d.hasLogin ? "Ativo" : "Sem login"}
+                                          </span>
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </Card>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })()}
+
           {/* ================= CONTRATOS ================= */}
           {tab === "Contratos" && (
             <div className="space-y-6">
@@ -5691,18 +6090,50 @@ export function AdminView({ onNavigate }: AdminViewProps) {
               )}
 
               {newUserRole === "parent_guardian" && (
-                <select
-                  value={newUserStudentId}
-                  onChange={(e) => setNewUserStudentId(e.target.value ? Number(e.target.value) : "")}
-                  className="w-full rounded-xl bg-slide-bg border border-white/15 px-3.5 py-2.5 text-white outline-none"
-                >
-                  <option value="">Vincular a educando existente (opcional)...</option>
-                  {(overview?.students ?? []).map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.fullName} · {st.schoolName} ({st.routeCode})
-                    </option>
-                  ))}
-                </select>
+                <div className="space-y-3">
+                  <select
+                    value={newUserSchoolId}
+                    onChange={(e) => {
+                      const val = e.target.value ? Number(e.target.value) : "";
+                      setNewUserSchoolId(val);
+                      if (val && newUserStudentId) {
+                        const match = overview?.students.find((s) => s.id === Number(newUserStudentId));
+                        if (match && Number(match.schoolId) !== Number(val)) {
+                          setNewUserStudentId("");
+                        }
+                      }
+                    }}
+                    className="w-full rounded-xl bg-slide-bg border border-white/15 px-3.5 py-2.5 text-white outline-none"
+                  >
+                    <option value="">Selecionar escola do encarregado...</option>
+                    {(overview?.schools ?? []).map((sc) => (
+                      <option key={sc.id} value={sc.id}>
+                        {sc.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={newUserStudentId}
+                    onChange={(e) => {
+                      const sid = e.target.value ? Number(e.target.value) : "";
+                      setNewUserStudentId(sid);
+                      if (sid && !newUserSchoolId) {
+                        const match = overview?.students.find((s) => s.id === Number(sid));
+                        if (match) setNewUserSchoolId(Number(match.schoolId));
+                      }
+                    }}
+                    className="w-full rounded-xl bg-slide-bg border border-white/15 px-3.5 py-2.5 text-white outline-none"
+                  >
+                    <option value="">Vincular a educando existente (opcional)...</option>
+                    {(overview?.students ?? [])
+                      .filter((st) => !newUserSchoolId || Number(st.schoolId) === Number(newUserSchoolId))
+                      .map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.fullName} · {st.schoolName} ({st.routeCode})
+                        </option>
+                      ))}
+                  </select>
+                </div>
               )}
 
               <button

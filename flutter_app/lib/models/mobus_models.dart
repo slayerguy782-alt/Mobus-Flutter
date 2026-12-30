@@ -295,6 +295,11 @@ class TripModel {
   final String? delayReason;
   final String? delayNote;
   final String? delayReportedAt;
+  final String? driverName;
+  final String? driverPhone;
+  final String? driverPhotoUrl;
+  final String? vehiclePlate;
+  final int? fleetNumber;
 
   TripModel({
     required this.id,
@@ -314,6 +319,11 @@ class TripModel {
     this.delayReason,
     this.delayNote,
     this.delayReportedAt,
+    this.driverName,
+    this.driverPhone,
+    this.driverPhotoUrl,
+    this.vehiclePlate,
+    this.fleetNumber,
   });
 
   LatLng? get position =>
@@ -402,6 +412,11 @@ class TripModel {
       delayReason: map['delayReason']?.toString(),
       delayNote: map['delayNote']?.toString(),
       delayReportedAt: map['delayReportedAt']?.toString(),
+      driverName: map['driverName']?.toString(),
+      driverPhone: map['driverPhone']?.toString(),
+      driverPhotoUrl: map['driverPhotoUrl']?.toString(),
+      vehiclePlate: map['vehiclePlate']?.toString(),
+      fleetNumber: (map['fleetNumber'] as num?)?.toInt(),
     );
   }
 }
@@ -423,6 +438,12 @@ class StudentModel {
   final String? handoverPin;
   final String handoverPinStatus;
   final String? handoverPinRotatedAt;
+  final String? photoUrl;
+  final String? assignedDriverName;
+  final String? assignedDriverPhone;
+  final String? assignedDriverPhotoUrl;
+  final int? assignedFleetNumber;
+  final String? assignedVehiclePlate;
   final String? absentDate;
 
   StudentModel({
@@ -442,6 +463,12 @@ class StudentModel {
     this.handoverPin,
     required this.handoverPinStatus,
     this.handoverPinRotatedAt,
+    this.photoUrl,
+    this.assignedDriverName,
+    this.assignedDriverPhone,
+    this.assignedDriverPhotoUrl,
+    this.assignedFleetNumber,
+    this.assignedVehiclePlate,
     this.absentDate,
   });
 
@@ -486,6 +513,12 @@ class StudentModel {
       handoverPin: map['handoverPin']?.toString(),
       handoverPinStatus: (map['handoverPinStatus'] ?? 'active').toString(),
       handoverPinRotatedAt: map['handoverPinRotatedAt']?.toString(),
+      photoUrl: map['photoUrl']?.toString(),
+      assignedDriverName: map['assignedDriverName']?.toString(),
+      assignedDriverPhone: map['assignedDriverPhone']?.toString(),
+      assignedDriverPhotoUrl: map['assignedDriverPhotoUrl']?.toString(),
+      assignedFleetNumber: (map['assignedFleetNumber'] as num?)?.toInt(),
+      assignedVehiclePlate: map['assignedVehiclePlate']?.toString(),
       absentDate: map['absentDate']?.toString(),
     );
   }
@@ -583,6 +616,7 @@ class DriverModel {
   final int? employerSchoolId;
   final String? email;
   final bool loginActive;
+  final String? photoUrl;
 
   DriverModel({
     required this.id,
@@ -596,6 +630,7 @@ class DriverModel {
     this.employerSchoolId,
     this.email,
     this.loginActive = false,
+    this.photoUrl,
   });
 
   String get availabilityLabel {
@@ -636,6 +671,7 @@ class DriverModel {
       employerSchoolId: (map['employerSchoolId'] as num?)?.toInt(),
       email: map['email']?.toString(),
       loginActive: map['loginActive'] == true,
+      photoUrl: map['photoUrl']?.toString(),
     );
   }
 }

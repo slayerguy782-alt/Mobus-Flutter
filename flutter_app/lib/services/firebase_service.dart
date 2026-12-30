@@ -509,6 +509,18 @@ class MobusFirebaseService extends ChangeNotifier {
     return newPin;
   }
 
+  Future<void> updateStudentPhoto(int studentId, String photoUrl) async {
+    final trimmed = photoUrl.trim();
+    if (trimmed.isEmpty || trimmed.length > 40000) {
+      throw ArgumentError(
+        'A imagem é demasiado grande. Escolha uma fotografia mais leve.',
+      );
+    }
+    await _db.collection('students').doc('$studentId').update({
+      'photoUrl': trimmed,
+    });
+  }
+
   Future<void> markStudentAbsent(int studentId, String reason) async {
     final id = _nextId();
     await _db.collection('attendance_events').doc('$id').set({

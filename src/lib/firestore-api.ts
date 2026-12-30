@@ -11,6 +11,9 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
+import { getApps, initializeApp } from 'firebase/app';
+import { createUserWithEmailAndPassword, getAuth, signOut as fbSignOut } from 'firebase/auth';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { ensureFirestoreSeeded } from './firestore-seed';
 import { emitTelemetryEvent } from './firestore-events';
@@ -25,6 +28,26 @@ import {
 } from './overview-types';
 import { LUANDA_ROUTES } from './route-luanda';
 import type { AuthCapabilities, AuthDbUser, MoBussRole } from '@/contexts/AuthContext';
+
+const PROVISIONING_APP_NAME = 'mobus-provisioning';
+
+async function createAuthAccountWithoutSignOut(
+  email: string,
+  password: string
+): Promise<{ uid: string; email: string }> {
+  const existing = getApps().find((a) => a.name === PROVISIONING_APP_NAME);
+  const provApp = existing ?? initializeApp(firebaseConfig, PROVISIONING_APP_NAME);
+  const provAuth = getAuth(provApp);
+  const cred = await createUserWithEmailAndPassword(provAuth, email, password);
+  const createdUid = cred.user.uid;
+  const createdEmail = cred.user.email ?? email;
+  try {
+    await fbSignOut(provAuth);
+  } catch {
+    // Non-fatal cleanup on secondary auth instance
+  }
+  return { uid: createdUid, email: createdEmail };
+}
 
 export const ADMIN_STAFF_ROLES: MoBussRole[] = [
   'mobuss_super_admin',
@@ -547,6 +570,47 @@ export async function dispatchFirestoreApi(
       const drv = matchedTrip?.driverId ? driverMap.get(Number(matchedTrip.driverId)) : null;
       const school = schoolMap.get(Number(st.schoolId));
       const matchedRoute = allRoutes.find((r) => r.code.toUpperCase() === String(st.routeCode).toUpperCase()) ?? null;
+      const resolvedFleetNumber =
+        veh?.fleetNumber != null
+          ? Number(veh.fleetNumber)
+          : matchedTrip?.fleetNumber != null
+            ? Number(matchedTrip.fleetNumber)
+            : st.assignedFleetNumber != null
+              ? Number(st.assignedFleetNumber)
+              : null;
+      const resolvedVehiclePlate =
+        veh?.plate != null
+          ? String(veh.plate)
+          : matchedTrip?.vehiclePlate != null
+            ? String(matchedTrip.vehiclePlate)
+            : st.assignedVehiclePlate != null
+              ? String(st.assignedVehiclePlate)
+              : null;
+      const resolvedDriverName =
+        drv?.fullName != null
+          ? String(drv.fullName)
+          : matchedTrip?.driverName != null
+            ? String(matchedTrip.driverName)
+            : st.assignedDriverName != null
+              ? String(st.assignedDriverName)
+              : null;
+      const resolvedDriverPhone =
+        drv?.phone != null
+          ? String(drv.phone)
+          : matchedTrip?.driverPhone != null
+            ? String(matchedTrip.driverPhone)
+            : st.assignedDriverPhone != null
+              ? String(st.assignedDriverPhone)
+              : null;
+      const resolvedDriverPhotoUrl =
+        drv?.photoUrl != null
+          ? String(drv.photoUrl)
+          : matchedTrip?.driverPhotoUrl != null
+            ? String(matchedTrip.driverPhotoUrl)
+            : st.assignedDriverPhotoUrl != null
+              ? String(st.assignedDriverPhotoUrl)
+              : null;
+
       const tripObj = matchedTrip
         ? {
             ...matchedTrip,
@@ -562,16 +626,23 @@ export async function dispatchFirestoreApi(
             delayReason: matchedTrip.delayReason != null ? String(matchedTrip.delayReason) : null,
             delayNote: matchedTrip.delayNote != null ? String(matchedTrip.delayNote) : null,
             delayReportedAt: matchedTrip.delayReportedAt != null ? String(matchedTrip.delayReportedAt) : null,
-            vehiclePlate: veh?.plate != null ? String(veh.plate) : null,
-            fleetNumber: veh?.fleetNumber != null ? Number(veh.fleetNumber) : null,
-            busNumber: veh?.fleetNumber != null ? Number(veh.fleetNumber) : null,
-            plate: veh?.plate != null ? String(veh.plate) : null,
-            driverName: drv?.fullName != null ? String(drv.fullName) : null,
-            driverPhone: drv?.phone != null ? String(drv.phone) : null,
+            vehiclePlate: resolvedVehiclePlate,
+            fleetNumber: resolvedFleetNumber,
+            busNumber: resolvedFleetNumber,
+            plate: resolvedVehiclePlate,
+            driverName: resolvedDriverName,
+            driverPhone: resolvedDriverPhone,
+            driverPhotoUrl: resolvedDriverPhotoUrl,
           }
         : null;
       return {
         ...st,
+        photoUrl: st.photoUrl != null ? String(st.photoUrl) : null,
+        assignedDriverName: resolvedDriverName,
+        assignedDriverPhone: resolvedDriverPhone,
+        assignedDriverPhotoUrl: resolvedDriverPhotoUrl,
+        assignedFleetNumber: resolvedFleetNumber,
+        assignedVehiclePlate: resolvedVehiclePlate,
         schoolName: school?.name ?? st.schoolName ?? 'Escola Parceira',
         routeName: matchedRoute?.name ?? st.routeCode,
         route: matchedRoute,
@@ -625,6 +696,32 @@ export async function dispatchFirestoreApi(
       tripScope: 'both',
       expiresAt,
       message: 'Novo PIN de segurança gerado. Partilhe apenas com o motorista no embarque/desembarque.',
+    };
+  }
+
+  const guardianStudentPhotoMatch = /^\/api\/v1\/guardian\/students\/(\d+)\/photo$/.exec(path);
+  if (guardianStudentPhotoMatch && (method === 'PATCH' || method === 'POST')) {
+    const studentId = guardianStudentPhotoMatch[1]!;
+    const photoUrl = body.photoUrl == null ? '' : String(body.photoUrl).trim();
+    if (photoUrl.length > 40000) {
+      throw new Error('A imagem é demasiado grande. Escolha uma fotografia mais leve.');
+    }
+    if (
+      photoUrl &&
+      !photoUrl.startsWith('data:image/jpeg;base64,') &&
+      !photoUrl.startsWith('data:image/png;base64,') &&
+      !photoUrl.startsWith('data:image/webp;base64,') &&
+      !photoUrl.startsWith('https://')
+    ) {
+      throw new Error('Formato de imagem inválido.');
+    }
+    await updateDoc(doc(db, 'students', studentId), {
+      photoUrl: photoUrl || null,
+    });
+    return {
+      ok: true,
+      photoUrl: photoUrl || null,
+      message: photoUrl ? 'Fotografia do educando atualizada.' : 'Fotografia removida.',
     };
   }
 
@@ -1052,6 +1149,33 @@ export async function dispatchFirestoreApi(
           assignedRouteCode: veh?.routeCode ?? null,
         };
       });
+    const schoolParentsQuery = query(
+      collection(db, 'users'),
+      where('schoolId', '==', sid),
+      where('primaryRole', '==', 'parent_guardian'),
+      limit(100)
+    );
+    const schoolParentsRaw = await getDocs(schoolParentsQuery)
+      .then((snap) => snap.docs.map((d) => d.data() as Record<string, unknown>))
+      .catch(() => [] as Record<string, unknown>[]);
+
+    const schoolParents = schoolParentsRaw.map((p) => {
+      const pUid = String(p.uid ?? '');
+      const linked = schoolStudents.filter((s) => String(s.guardianUid ?? '') === pUid);
+      return {
+        uid: pUid,
+        id: Number(p.numericId ?? 0),
+        fullName: String(p.fullName ?? 'Encarregado'),
+        email: String(p.email ?? ''),
+        phone: String(p.phone ?? ''),
+        active: p.active !== false,
+        schoolId: Number(p.schoolId ?? sid),
+        linkedStudentIds: linked.map((s) => Number(s.id)),
+        linkedStudentNames: linked.map((s) => String(s.fullName ?? '')),
+        createdAt: String(p.createdAt ?? ''),
+      };
+    });
+
     const schoolContracts = allContracts.filter((c) => Number(c.schoolId) === sid);
     const schoolTrips = allTrips.filter((t) => Number(t.schoolId) === sid);
     const schoolSchedules = allSchedules.filter((s) => Number(s.schoolId) === sid);
@@ -1064,6 +1188,7 @@ export async function dispatchFirestoreApi(
       availableSchools: allSchools,
       contracts: schoolContracts,
       students: schoolStudents,
+      parents: schoolParents,
       vehicles: schoolVehicles,
       drivers: schoolDrivers,
       trips: schoolTrips,
@@ -1093,21 +1218,22 @@ export async function dispatchFirestoreApi(
     const id = nextNumericId();
     const sid = Number(body.schoolId ?? user.schoolId ?? 1);
     const pin = generateFourDigitPin();
+    const requestedGuardianUid = String(body.guardianUid ?? '').trim();
     const student = {
       id,
       fullName: String(body.fullName ?? 'Novo Aluno').trim(),
       schoolId: sid,
-      routeCode: String(body.routeCode ?? 'ROTA-A'),
-      stopName: String(body.stopName ?? 'Mutamba'),
+      routeCode: String(body.routeCode ?? 'ROTA-A').trim().toUpperCase(),
+      stopName: String(body.stopName ?? 'Mutamba').trim(),
       stopIndex: Number(body.stopIndex ?? 0),
       shift: String(body.shift ?? 'both'),
       enrollmentStatus: 'active',
       currentJourneyState: 'expected',
       pinPolicy: String(body.pinPolicy ?? 'both'),
-      guardianUid: user.uid,
-      guardianName: String(body.guardianName ?? 'Encarregado'),
-      guardianPhone: String(body.guardianPhone ?? '+244 923 000 000'),
-      guardianEmail: body.guardianEmail ? String(body.guardianEmail) : null,
+      guardianUid: requestedGuardianUid || user.uid,
+      guardianName: String(body.guardianName ?? 'Encarregado').trim(),
+      guardianPhone: String(body.guardianPhone ?? '+244 923 000 000').trim(),
+      guardianEmail: body.guardianEmail ? String(body.guardianEmail).trim().toLowerCase() : null,
       handoverPin: pin,
       handoverPinStatus: 'active',
       handoverPinMasked: '••••',
@@ -1118,7 +1244,9 @@ export async function dispatchFirestoreApi(
     return {
       student,
       initialPin: pin,
-      message: `Aluno registado com sucesso. PIN inicial: ${pin}`,
+      message: requestedGuardianUid
+        ? `Aluno registado e alocado ao encarregado. PIN inicial: ${pin}`
+        : `Aluno registado com sucesso. PIN inicial: ${pin}`,
     };
   }
 
@@ -1139,6 +1267,79 @@ export async function dispatchFirestoreApi(
       message: email
         ? `Encarregado (${email}) vinculado ao aluno.`
         : 'Dados do encarregado atualizados.',
+    };
+  }
+
+  if (path === '/api/v1/school/parents' && method === 'POST') {
+    const sid = Number(user.primaryRole === 'school_admin' ? user.schoolId : (body.schoolId ?? user.schoolId ?? 1));
+    const fullName = String(body.fullName ?? '').trim();
+    const email = String(body.email ?? '').trim().toLowerCase();
+    const phone = String(body.phone ?? '+244 923 000 000').trim();
+    const password = String(body.password ?? '').trim();
+    if (!fullName || !email || !email.includes('@')) {
+      throw new Error('Preencha o nome completo e um e-mail válido.');
+    }
+    if (password.length < 6) {
+      throw new Error('A palavra-passe inicial deve ter pelo menos 6 caracteres.');
+    }
+    const { uid: newUid } = await createAuthAccountWithoutSignOut(email, password);
+    const numericId = nextNumericId();
+    const iso = nowIso();
+    const userDoc = {
+      uid: newUid,
+      numericId,
+      email,
+      fullName,
+      phone,
+      primaryRole: 'parent_guardian',
+      active: true,
+      schoolId: sid,
+      createdAt: iso,
+      updatedAt: iso,
+    };
+    await setDoc(doc(db, 'users', newUid), userDoc);
+
+    const studentIds = Array.isArray(body.studentIds)
+      ? body.studentIds.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0)
+      : [];
+    for (const stId of studentIds) {
+      await updateDoc(doc(db, 'students', String(stId)), {
+        guardianUid: newUid,
+        guardianName: fullName,
+        guardianPhone: phone,
+        guardianEmail: email,
+      });
+    }
+    await writeAudit(
+      user,
+      'school.parent_created',
+      'users',
+      newUid,
+      `Encarregado "${fullName}" (${email}) criado para a escola #${sid}${studentIds.length ? ` e vinculado a ${studentIds.length} aluno(s)` : ''}.`
+    );
+    return {
+      parent: userDoc,
+      message: `Encarregado ${fullName} criado com sucesso! Já pode iniciar sessão na App Cliente com ${email}.`,
+    };
+  }
+
+  const schoolParentMatch = /^\/api\/v1\/school\/parents\/([a-zA-Z0-9_-]+)$/.exec(path);
+  if (schoolParentMatch && (method === 'PATCH' || method === 'PUT')) {
+    const parentUid = schoolParentMatch[1]!;
+    const patch: Record<string, unknown> = { updatedAt: nowIso() };
+    if (typeof body.fullName === 'string' && body.fullName.trim()) {
+      patch.fullName = body.fullName.trim();
+    }
+    if (typeof body.phone === 'string') {
+      patch.phone = body.phone.trim();
+    }
+    if (typeof body.active === 'boolean') {
+      patch.active = body.active;
+    }
+    await updateDoc(doc(db, 'users', parentUid), patch);
+    return {
+      ok: true,
+      message: 'Dados do encarregado atualizados.',
     };
   }
 
@@ -1307,6 +1508,27 @@ export async function dispatchFirestoreApi(
       assignedDriverId: body.driverId ? Number(body.driverId) : null,
       status: 'assigned',
     });
+    try {
+      const [vehSnap, drvSnap, routeStudentsSnap] = await Promise.all([
+        getDoc(doc(db, 'vehicles', String(vehicleId))),
+        body.driverId ? getDoc(doc(db, 'drivers', String(body.driverId))) : Promise.resolve(null),
+        getDocs(query(collection(db, 'students'), where('routeCode', '==', routeCode), limit(100))),
+      ]);
+      const vehData = vehSnap.exists() ? (vehSnap.data() as Record<string, unknown>) : null;
+      const drvData = drvSnap && drvSnap.exists() ? (drvSnap.data() as Record<string, unknown>) : null;
+      const assignmentPatch: Record<string, unknown> = {
+        assignedFleetNumber: vehData?.fleetNumber != null ? Number(vehData.fleetNumber) : null,
+        assignedVehiclePlate: vehData?.plate != null ? String(vehData.plate) : null,
+        assignedDriverName: drvData?.fullName != null ? String(drvData.fullName) : null,
+        assignedDriverPhone: drvData?.phone != null ? String(drvData.phone) : null,
+        assignedDriverPhotoUrl: drvData?.photoUrl != null ? String(drvData.photoUrl) : null,
+      };
+      await Promise.all(
+        routeStudentsSnap.docs.map((sd) => updateDoc(doc(db, 'students', sd.id), assignmentPatch))
+      );
+    } catch {
+      // Non-fatal denormalization sync
+    }
     return {
       ok: true,
       message: `Viatura atribuída à rota ${routeCode}.`,
@@ -1859,6 +2081,80 @@ export async function dispatchFirestoreApi(
     return {
       route: normalizeRouteDto(routeDoc as unknown as RouteDto),
       message: `Rota ${routeDoc.code} criada com sucesso.`,
+    };
+  }
+
+  if (path === '/api/v1/admin/system/users' && method === 'POST') {
+    const fullName = String(body.fullName ?? '').trim();
+    const email = String(body.email ?? '').trim().toLowerCase();
+    const phone = String(body.phone ?? '+244 923 000 000').trim();
+    const password = String(body.password ?? '').trim();
+    const primaryRole = String(body.primaryRole ?? 'parent_guardian');
+    const schoolId = body.schoolId ? Number(body.schoolId) : null;
+    if (!fullName || !email || !email.includes('@')) {
+      throw new Error('Preencha nome completo e e-mail válido.');
+    }
+    if (password.length < 6) {
+      throw new Error('A palavra-passe deve ter pelo menos 6 caracteres.');
+    }
+    const { uid: newUid } = await createAuthAccountWithoutSignOut(email, password);
+    const numericId = nextNumericId();
+    const iso = nowIso();
+    const userDoc = {
+      uid: newUid,
+      numericId,
+      email,
+      fullName,
+      phone,
+      primaryRole,
+      active: true,
+      schoolId,
+      createdAt: iso,
+      updatedAt: iso,
+    };
+    await setDoc(doc(db, 'users', newUid), userDoc);
+    if (primaryRole === 'parent_guardian' && body.studentId) {
+      await updateDoc(doc(db, 'students', String(body.studentId)), {
+        guardianUid: newUid,
+        guardianName: fullName,
+        guardianPhone: phone,
+        guardianEmail: email,
+      });
+    }
+    await writeAudit(user, 'user.created', 'users', newUid, `Conta ${primaryRole} criada: ${email}.`);
+    return {
+      user: userDoc,
+      message: `Conta criada com sucesso para ${fullName} (${email}).`,
+    };
+  }
+
+  const adminUserStatusMatch = /^\/api\/v1\/admin\/system\/users\/([^/]+)\/status$/.exec(path);
+  if (adminUserStatusMatch && (method === 'PATCH' || method === 'PUT')) {
+    const rawId = adminUserStatusMatch[1]!;
+    let targetUid = rawId;
+    if (/^\d+$/.test(rawId)) {
+      const qSnap = await getDocs(
+        query(collection(db, 'users'), where('numericId', '==', Number(rawId)), limit(1))
+      );
+      if (!qSnap.empty) {
+        targetUid = qSnap.docs[0]!.id;
+      }
+    }
+    const nextActive = Boolean(body.active);
+    await updateDoc(doc(db, 'users', targetUid), {
+      active: nextActive,
+      updatedAt: nowIso(),
+    });
+    await writeAudit(
+      user,
+      nextActive ? 'user.reactivated' : 'user.suspended',
+      'users',
+      targetUid,
+      nextActive ? `Conta reativada (${targetUid}).` : `Conta suspensa (${targetUid}).`
+    );
+    return {
+      ok: true,
+      message: nextActive ? 'Conta reativada com sucesso.' : 'Conta suspensa com sucesso.',
     };
   }
 

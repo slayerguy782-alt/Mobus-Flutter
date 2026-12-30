@@ -20,10 +20,7 @@ function createFirestoreInstance(): Firestore {
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
-        experimentalLongPollingOptions: {
-          timeoutSeconds: 20,
-        },
+        experimentalAutoDetectLongPolling: true,
       },
       databaseId
     );
@@ -88,6 +85,16 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+function isOfflineOrUnavailableError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const message = error instanceof Error ? error.message : String(error);
+  const lower = `${code} ${message}`.toLowerCase();
+  return lower.includes('the client is offline') || lower.includes('unavailable');
+}
+
 let connectionTested = false;
 export async function testConnection(): Promise<boolean> {
   if (connectionTested) return true;
@@ -99,17 +106,14 @@ export async function testConnection(): Promise<boolean> {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes('the client is offline') || message.includes('unavailable')) {
+    if (isOfflineOrUnavailableError(error)) {
       // Retry once after a brief delay for transient proxy/cold-start hiccups
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await new Promise((resolve) => setTimeout(resolve, 2000));
       try {
         await getDocFromServer(doc(db, 'test', 'connection'));
         return true;
       } catch (retryError) {
-        const retryMsg = retryError instanceof Error ? retryError.message : String(retryError);
-        if (retryMsg.includes('the client is offline')) {
-          console.warn('Firestore connection could not be verified immediately (client offline or network restricted).');
+        if (isOfflineOrUnavailableError(retryError)) {
           return false;
         }
         return true;
@@ -119,4 +123,8 @@ export async function testConnection(): Promise<boolean> {
   }
 }
 
-void testConnection();
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    void testConnection();
+  }, 500);
+}

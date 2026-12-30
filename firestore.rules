@@ -228,7 +228,7 @@ service cloud.firestore {
           'id', 'fullName', 'phone', 'licenceCategory', 'licenceNumber', 'licenceExpiry',
           'employerType', 'employerSchoolId', 'engagementType', 'verificationStatus',
           'availabilityStatus', 'ratingAvg', 'tripsCompleted', 'monthlyCompensationAoa',
-          'lastCheckInTime', 'email', 'loginActive', 'createdAt'
+          'lastCheckInTime', 'email', 'loginActive', 'photoUrl', 'createdAt'
         ])
         && data.id is number
         && isStr(data.fullName, 2, 140)
@@ -247,6 +247,7 @@ service cloud.firestore {
         && isOptStr(data, 'lastCheckInTime', 40)
         && isOptStr(data, 'email', 160)
         && (!('loginActive' in data) || data.loginActive is bool)
+        && isOptStr(data, 'photoUrl', 40000)
         && isOptStr(data, 'createdAt', 64);
     }
 
@@ -285,6 +286,8 @@ service cloud.firestore {
           'stopIndex', 'shift', 'enrollmentStatus', 'currentJourneyState', 'pinPolicy',
           'guardianUid', 'guardianName', 'guardianPhone', 'guardianEmail',
           'handoverPin', 'handoverPinStatus', 'handoverPinMasked', 'handoverPinRotatedAt',
+          'photoUrl', 'assignedDriverName', 'assignedDriverPhone', 'assignedDriverPhotoUrl',
+          'assignedFleetNumber', 'assignedVehiclePlate',
           'absentDate', 'createdAt'
         ])
         && data.id is number
@@ -310,6 +313,12 @@ service cloud.firestore {
         && isOptStr(data, 'handoverPinStatus', 24)
         && isOptStr(data, 'handoverPinMasked', 16)
         && isOptStr(data, 'handoverPinRotatedAt', 64)
+        && isOptStr(data, 'photoUrl', 40000)
+        && isOptStr(data, 'assignedDriverName', 140)
+        && isOptStr(data, 'assignedDriverPhone', 40)
+        && isOptStr(data, 'assignedDriverPhotoUrl', 40000)
+        && isOptNum(data, 'assignedFleetNumber')
+        && isOptStr(data, 'assignedVehiclePlate', 24)
         && isOptStr(data, 'absentDate', 20)
         && isOptStr(data, 'createdAt', 64);
     }
@@ -339,7 +348,9 @@ service cloud.firestore {
           'id', 'tripCode', 'routeCode', 'routeName', 'legType', 'serviceDate',
           'schoolId', 'vehicleId', 'driverId', 'state', 'lastLat', 'lastLng',
           'lastLocationAt', 'gpsStatus', 'emptyBusSweepVerified', 'emptyBusSweepAt',
-          'delayReason', 'delayNote', 'delayReportedAt', 'progressT', 'createdAt', 'updatedAt'
+          'delayReason', 'delayNote', 'delayReportedAt', 'progressT',
+          'driverName', 'driverPhone', 'driverPhotoUrl', 'vehiclePlate', 'fleetNumber',
+          'createdAt', 'updatedAt'
         ])
         && data.id is number
         && isStr(data.tripCode, 2, 64)
@@ -358,6 +369,11 @@ service cloud.firestore {
         && isOptStr(data, 'lastLat', 32)
         && isOptStr(data, 'lastLng', 32)
         && isOptStr(data, 'lastLocationAt', 64)
+        && isOptStr(data, 'driverName', 140)
+        && isOptStr(data, 'driverPhone', 40)
+        && isOptStr(data, 'driverPhotoUrl', 40000)
+        && isOptStr(data, 'vehiclePlate', 24)
+        && isOptNum(data, 'fleetNumber')
         && data.gpsStatus in ['live', 'stale', 'unavailable']
         && (!('emptyBusSweepVerified' in data) || data.emptyBusSweepVerified is bool)
         && isOptStr(data, 'emptyBusSweepAt', 64)
@@ -620,8 +636,17 @@ service cloud.firestore {
     // =========================================================================
 
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isSignedIn() && (request.auth.uid == userId || isStaff()));
-      allow list: if isStaff() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow get: if isValidId(userId) && isSignedIn() && (
+        request.auth.uid == userId ||
+        isStaff() ||
+        (resource.data.primaryRole == 'parent_guardian' && isSchoolAdminOf(resource.data.schoolId))
+      );
+      allow list: if isStaff() || (
+        isSignedIn() && (
+          resource.data.uid == request.auth.uid ||
+          (resource.data.primaryRole == 'parent_guardian' && isSchoolAdminOf(resource.data.schoolId))
+        )
+      );
       allow create: if isValidId(userId) && isValidUserProfile(incoming(), userId) && (
         isAdmin() || (
           isSignedIn() &&
@@ -629,6 +654,12 @@ service cloud.firestore {
           incoming().primaryRole == 'parent_guardian' &&
           incoming().active == true &&
           (!('schoolId' in incoming()) || incoming().schoolId == null) &&
+          (!('driverId' in incoming()) || incoming().driverId == null) &&
+          (!('ownerId' in incoming()) || incoming().ownerId == null)
+        ) || (
+          isSchoolAdminOf(incoming().schoolId) &&
+          incoming().primaryRole == 'parent_guardian' &&
+          incoming().active == true &&
           (!('driverId' in incoming()) || incoming().driverId == null) &&
           (!('ownerId' in incoming()) || incoming().ownerId == null)
         )
@@ -641,6 +672,14 @@ service cloud.firestore {
           incoming().primaryRole == existing().primaryRole &&
           incoming().active == existing().active &&
           incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'updatedAt'])
+        ) || (
+          existing().primaryRole == 'parent_guardian' &&
+          isSchoolAdminOf(existing().schoolId) &&
+          incoming().uid == existing().uid &&
+          incoming().email == existing().email &&
+          incoming().primaryRole == 'parent_guardian' &&
+          incoming().schoolId == existing().schoolId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'active', 'updatedAt'])
         )
       );
       allow delete: if isValidId(userId) && isAdmin();
@@ -737,7 +776,7 @@ service cloud.firestore {
         isStaff() ||
         isSchoolAdminOf(existing().schoolId) ||
         (isSignedIn() && isActiveUser() && myRole() == 'driver' && incoming().diff(existing()).affectedKeys().hasOnly(['currentJourneyState', 'handoverPinStatus', 'handoverPin'])) ||
-        (isSignedIn() && existing().guardianUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['handoverPin', 'handoverPinStatus', 'handoverPinMasked', 'handoverPinRotatedAt', 'currentJourneyState', 'absentDate']))
+        (isSignedIn() && existing().guardianUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['handoverPin', 'handoverPinStatus', 'handoverPinMasked', 'handoverPinRotatedAt', 'currentJourneyState', 'absentDate', 'photoUrl']))
       );
       allow delete: if isValidId(studentId) && isAdmin();
     }

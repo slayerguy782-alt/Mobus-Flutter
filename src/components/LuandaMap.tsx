@@ -157,15 +157,18 @@ export function LuandaMap({
       if (lineCoords.length >= 2) {
         const casing = L.polyline(lineCoords, {
           color: darkMode ? "#ffffff" : "#09090b",
-          weight: isHighlighted ? 8 : 5,
-          opacity: isHighlighted ? (darkMode ? 0.32 : 0.72) : darkMode ? 0.14 : 0.3,
+          weight: isHighlighted ? 7.5 : 4.5,
+          opacity: isHighlighted ? (darkMode ? 0.22 : 0.2) : darkMode ? 0.1 : 0.12,
+          lineCap: "round",
+          lineJoin: "round",
         }).addTo(m);
 
         const line = L.polyline(lineCoords, {
           color: isHighlighted ? "#e11d2e" : "#38bdf8",
-          weight: isHighlighted ? 5 : 3,
-          opacity: isHighlighted ? 0.96 : 0.58,
-          dashArray: isHighlighted ? undefined : "6 6",
+          weight: isHighlighted ? 4.5 : 3,
+          opacity: isHighlighted ? 0.92 : 0.45,
+          lineCap: "round",
+          lineJoin: "round",
         })
           .bindTooltip(`${cfg.code} · ${cfg.corridor || cfg.name}`, { sticky: true })
           .addTo(m);
@@ -364,10 +367,58 @@ export function LuandaMap({
   showBusMarkerRef.current = showBusMarker;
   const emergencyRef = useRef(emergency);
   emergencyRef.current = emergency;
+  const lastBusHeadingRef = useRef<number>(0);
+  const lastBusPosRef = useRef<[number, number] | null>(null);
   const activeRouteRef = useRef(activeRoute);
   activeRouteRef.current = activeRoute;
   const draftPinRef = useRef(draftPin);
   draftPinRef.current = draftPin;
+  const traveledLineRef = useRef<Polyline | null>(null);
+
+  const computeHeadingDeg = (from: [number, number], to: [number, number]): number | null => {
+    const dLat = to[0] - from[0];
+    const dLng = (to[1] - from[1]) * Math.cos(((from[0] + to[0]) * 0.5 * Math.PI) / 180);
+    if (Math.hypot(dLat, dLng) < 1e-6) return null;
+    // 0 deg = north (up)
+    const rad = Math.atan2(dLng, dLat);
+    return ((rad * 180) / Math.PI + 360) % 360;
+  };
+
+  const buildTopDownBusHtml = (headingDeg: number, isSos: boolean) => `
+    <div style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;pointer-events:auto;">
+      <div class="mobus-bus-rotator" style="transform:rotate(${headingDeg.toFixed(1)}deg);transition:transform 0.35s ease;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 5px 8px rgba(0,0,0,0.34));${
+        isSos ? "outline:3px solid rgba(225,29,46,0.65);border-radius:10px;" : ""
+      }">
+        <svg xmlns="http://www.w3.org/2000/svg" width="22" height="44" viewBox="0 0 28 56" fill="none">
+          <!-- Side mirrors -->
+          <rect x="0.5" y="10" width="2.8" height="4.2" rx="1" fill="#b45309"/>
+          <rect x="24.7" y="10" width="2.8" height="4.2" rx="1" fill="#b45309"/>
+          <!-- Main school bus body -->
+          <rect x="3" y="2" width="22" height="52" rx="5.5" fill="#facc15" stroke="#b45309" stroke-width="1.8"/>
+          <!-- Front hood contour -->
+          <path d="M5.5 8.5C5.5 5.4 8.2 3.5 14 3.5C19.8 3.5 22.5 5.4 22.5 8.5V12.5H5.5V8.5Z" fill="#fde047"/>
+          <!-- Windshield -->
+          <path d="M5.8 11.5C5.8 10.6 6.5 10 7.4 10H20.6C21.5 10 22.2 10.6 22.2 11.5V15.5C22.2 16 21.7 16.4 21.1 16.3C16.5 15.6 11.5 15.6 6.9 16.3C6.3 16.4 5.8 16 5.8 15.5V11.5Z" fill="#1e293b"/>
+          <!-- Windshield glare -->
+          <path d="M7.5 11.4H13.5L11.2 15H7.2L7.5 11.4Z" fill="#ffffff" fill-opacity="0.22"/>
+          <!-- Roof panel -->
+          <rect x="6" y="18.2" width="16" height="28.5" rx="3" fill="#fde047" stroke="#eab308" stroke-width="1.1"/>
+          <!-- Roof AC / vent -->
+          <rect x="9.5" y="21.5" width="9" height="5.5" rx="1.5" fill="#eab308" fill-opacity="0.55"/>
+          <!-- Directional arrow pointing forward -->
+          <path d="M14 29.5L19 39.5L14 37.1L9 39.5L14 29.5Z" fill="#dc2626"/>
+          <!-- Rear window -->
+          <rect x="6.5" y="48.2" width="15" height="3.2" rx="1.2" fill="#334155"/>
+          <!-- Headlights -->
+          <rect x="5.5" y="2.8" width="4" height="1.6" rx="0.8" fill="#fef9c3"/>
+          <rect x="18.5" y="2.8" width="4" height="1.6" rx="0.8" fill="#fef9c3"/>
+          <!-- Taillights -->
+          <rect x="5.5" y="52" width="4" height="1.5" rx="0.7" fill="#ef4444"/>
+          <rect x="18.5" y="52" width="4" height="1.5" rx="0.7" fill="#ef4444"/>
+        </svg>
+      </div>
+    </div>
+  `;
 
   const syncSingleBusMarker = () => {
     const m = map.current;
@@ -379,6 +430,10 @@ export function LuandaMap({
         bus.current.remove();
         bus.current = null;
       }
+      if (traveledLineRef.current) {
+        traveledLineRef.current.remove();
+        traveledLineRef.current = null;
+      }
       return;
     }
 
@@ -387,31 +442,115 @@ export function LuandaMap({
         ? activeRouteRef.current.pathCoordinates
         : activeRouteRef.current?.stops.map((s) => [s.latitude, s.longitude] as [number, number]) ?? [];
 
+    const t = Math.max(0, Math.min(1, progressRef.current));
     const pos: [number, number] =
       busLatLngRef.current ??
-      (activePath.length > 0 ? pointAtRoute(activePath, progressRef.current) : LUANDA_DEFAULT_CENTER);
+      (activePath.length > 0 ? pointAtRoute(activePath, t) : LUANDA_DEFAULT_CENTER);
 
     if (!busLatLngRef.current && activePath.length === 0) {
       if (bus.current) {
         bus.current.remove();
         bus.current = null;
       }
+      if (traveledLineRef.current) {
+        traveledLineRef.current.remove();
+        traveledLineRef.current = null;
+      }
       return;
     }
 
+    // Compute smooth heading along route or between GPS fixes
+    let heading: number | null = null;
+    if (busLatLngRef.current && lastBusPosRef.current) {
+      heading = computeHeadingDeg(lastBusPosRef.current, busLatLngRef.current);
+    }
+    if (heading === null && activePath.length >= 2) {
+      const pBefore = pointAtRoute(activePath, Math.max(0, t - 0.015));
+      const pAfter = pointAtRoute(activePath, Math.min(1, t + 0.015));
+      heading = computeHeadingDeg(pBefore, pAfter);
+    }
+    if (heading !== null) {
+      lastBusHeadingRef.current = heading;
+    }
+    lastBusPosRef.current = pos;
+
+    // Split route cleanly at bus position: passed = solid faded red, upcoming = solid red
+    if (traveledLineRef.current) {
+      traveledLineRef.current.remove();
+      traveledLineRef.current = null;
+    }
+    if (!multiRouteMode && activePath.length >= 2) {
+      const segs = activePath.slice(1).map((p, i) => Math.hypot(p[0] - activePath[i]![0], p[1] - activePath[i]![1]));
+      const totalDist = segs.reduce((a, b) => a + b, 0);
+      let splitIdx = 0;
+      if (totalDist > 0) {
+        let d = t * totalDist;
+        for (let i = 0; i < segs.length; i++) {
+          if (d <= segs[i]!) {
+            splitIdx = i;
+            break;
+          }
+          d -= segs[i]!;
+          splitIdx = i;
+        }
+      }
+      const passedCoords: [number, number][] =
+        t > 0.005 ? [...activePath.slice(0, splitIdx + 1), pos] : [];
+      const upcomingCoords: [number, number][] =
+        t < 0.995 ? [pos, ...activePath.slice(splitIdx + 1)] : [];
+
+      // Update the main highlighted route polyline (second entry in routeLines after casing)
+      const mainLine = routeLines.current[1];
+      if (mainLine) {
+        mainLine.setLatLngs(upcomingCoords.length >= 2 ? upcomingCoords : []);
+        mainLine.setStyle({
+          color: "#e11d2e",
+          weight: 4.5,
+          opacity: 0.92,
+          dashArray: undefined,
+        });
+      }
+      if (passedCoords.length >= 2) {
+        traveledLineRef.current = L.polyline(passedCoords, {
+          color: "#e11d2e",
+          weight: 4.5,
+          opacity: 0.28,
+          dashArray: undefined,
+          lineCap: "round",
+          lineJoin: "round",
+        }).addTo(m);
+      }
+    }
+
+    const html = buildTopDownBusHtml(lastBusHeadingRef.current, Boolean(emergencyRef.current));
     if (!bus.current) {
       bus.current = L.marker(pos, {
+        zIndexOffset: 700,
         icon: L.divIcon({
           className: "",
-          html: '<div class="tg-bus"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6"/><path d="M15 6v6"/><path d="M2 12h19.6"/><path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3"/><circle cx="7" cy="18" r="2"/><path d="M9 18h5"/><circle cx="16" cy="18" r="2"/></svg></div>',
-          iconSize: [38, 38],
-          iconAnchor: [19, 19],
+          html,
+          iconSize: [44, 44],
+          iconAnchor: [22, 22],
         }),
       }).addTo(m);
     } else {
       bus.current.setLatLng(pos);
+      const rotator = bus.current.getElement()?.querySelector(".mobus-bus-rotator") as HTMLElement | null;
+      if (rotator) {
+        rotator.style.transform = `rotate(${lastBusHeadingRef.current.toFixed(1)}deg)`;
+        rotator.style.outline = emergencyRef.current ? "3px solid rgba(225,29,46,0.65)" : "none";
+        rotator.style.borderRadius = emergencyRef.current ? "10px" : "0";
+      } else {
+        bus.current.setIcon(
+          L.divIcon({
+            className: "",
+            html,
+            iconSize: [44, 44],
+            iconAnchor: [22, 22],
+          })
+        );
+      }
     }
-    bus.current.getElement()?.querySelector(".tg-bus")?.classList.toggle("tg-sos", !!emergencyRef.current);
   };
 
   const syncDraftPin = () => {
@@ -511,6 +650,7 @@ export function LuandaMap({
       routeLines.current = [];
       stopMarkers.current = [];
       bus.current = null;
+      traveledLineRef.current = null;
       draftMarker.current = null;
       draftCircle.current = null;
       map.current?.remove();

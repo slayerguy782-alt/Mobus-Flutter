@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   UserCheck,
   UserPlus,
+  Users,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -46,6 +47,7 @@ import {
 type SchoolTab =
   | 'Painel'
   | 'Alunos'
+  | 'Encarregados'
   | 'Motoristas'
   | 'Veículos'
   | 'Pedidos'
@@ -55,12 +57,26 @@ type SchoolTab =
 const SCHOOL_TABS: Array<{ id: SchoolTab; Icon: LucideIcon }> = [
   { id: 'Painel', Icon: LayoutDashboard },
   { id: 'Alunos', Icon: GraduationCap },
+  { id: 'Encarregados', Icon: Users },
   { id: 'Motoristas', Icon: UserCheck },
   { id: 'Veículos', Icon: Bus },
   { id: 'Pedidos', Icon: Send },
   { id: 'Rotas & Presenças', Icon: ClipboardList },
   { id: 'Contrato & Suporte', Icon: FileSignature },
 ];
+
+interface SchoolPortalParentItem {
+  uid: string;
+  id: number;
+  fullName: string;
+  email: string;
+  phone: string;
+  active: boolean;
+  schoolId: number;
+  linkedStudentIds: number[];
+  linkedStudentNames: string[];
+  createdAt: string;
+}
 
 interface SchoolPortalDriverItem {
   id: number;
@@ -149,8 +165,10 @@ interface SchoolPortalPayload {
     currentJourneyState: string;
     pinPolicy: string;
     maskedPin: string;
+    guardianUid?: string | null;
     guardianName: string;
     guardianPhone: string;
+    guardianEmail?: string | null;
   }>;
   trips: Array<{
     id: number;
@@ -190,6 +208,7 @@ interface SchoolPortalPayload {
     createdAt: string;
   }>;
   drivers?: SchoolPortalDriverItem[];
+  parents?: SchoolPortalParentItem[];
   vehicles?: SchoolPortalVehicleItem[];
   routes?: RouteDto[];
   routeSchedules?: RecurringRouteScheduleItem[];
@@ -227,7 +246,19 @@ export function SchoolPortalView() {
   const [studentStop, setStudentStop] = useState('Largo do Kinaxixi');
   const [guardianName, setGuardianName] = useState('');
   const [guardianPhone, setGuardianPhone] = useState('+244 9');
+  const [guardianEmail, setGuardianEmail] = useState('');
+  const [selectedNewStudentParentUid, setSelectedNewStudentParentUid] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Create Parent Modal
+  const [parentModalOpen, setParentModalOpen] = useState(false);
+  const [parentForm, setParentForm] = useState({
+    fullName: '',
+    email: '',
+    phone: '+244 9',
+    password: '',
+    studentIds: [] as number[],
+  });
 
   // Transport Change Request Form
   const [reqType, setReqType] = useState('stop_change');
@@ -236,6 +267,7 @@ export function SchoolPortalView() {
 
   // Guardian Linking Modal
   const [linkStudentTarget, setLinkStudentTarget] = useState<{ id: number; fullName: string } | null>(null);
+  const [linkGuardianUid, setLinkGuardianUid] = useState('');
   const [linkGuardianName, setLinkGuardianName] = useState('');
   const [linkGuardianPhone, setLinkGuardianPhone] = useState('+244 9');
   const [linkGuardianEmail, setLinkGuardianEmail] = useState('');
@@ -387,18 +419,69 @@ export function SchoolPortalView() {
           fullName: studentName,
           routeCode: studentRoute,
           stopName: studentStop,
+          guardianUid: selectedNewStudentParentUid || undefined,
           guardianName,
           guardianPhone,
+          guardianEmail: guardianEmail.trim().toLowerCase() || undefined,
         }),
       });
       setStudentName('');
       setGuardianName('');
       setGuardianPhone('+244 9');
+      setGuardianEmail('');
+      setSelectedNewStudentParentUid('');
       setStudentModalOpen(false);
-      showToast('Aluno submetido para aprovação da equipa MôBus.');
+      showToast(
+        selectedNewStudentParentUid
+          ? 'Aluno criado e vinculado ao encarregado selecionado!'
+          : 'Aluno submetido com sucesso.'
+      );
       await loadPortal();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Erro ao submeter aluno.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCreateSchoolParent(e: React.FormEvent) {
+    e.preventDefault();
+    if (!data?.school) return;
+    setSubmitting(true);
+    try {
+      const res = await apiFetch<{ message: string }>('/api/v1/school/parents', {
+        method: 'POST',
+        body: JSON.stringify({
+          schoolId: data.school.id,
+          fullName: parentForm.fullName.trim(),
+          email: parentForm.email.trim().toLowerCase(),
+          phone: parentForm.phone.trim(),
+          password: parentForm.password.trim(),
+          studentIds: parentForm.studentIds,
+        }),
+      });
+      setParentModalOpen(false);
+      setParentForm({ fullName: '', email: '', phone: '+244 9', password: '', studentIds: [] });
+      showToast(res.message);
+      await loadPortal();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao criar conta de encarregado.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleToggleParentActive(parent: SchoolPortalParentItem) {
+    setSubmitting(true);
+    try {
+      const res = await apiFetch<{ message: string }>(`/api/v1/school/parents/${parent.uid}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ active: !parent.active }),
+      });
+      showToast(res.message);
+      await loadPortal();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao atualizar estado do encarregado.');
     } finally {
       setSubmitting(false);
     }
@@ -431,18 +514,20 @@ export function SchoolPortalView() {
 
   async function handleLinkGuardian(e: React.FormEvent) {
     e.preventDefault();
-    if (!linkStudentTarget || !linkGuardianEmail.trim()) return;
+    if (!linkStudentTarget || (!linkGuardianEmail.trim() && !linkGuardianUid.trim())) return;
     setSubmitting(true);
     try {
       const res = await apiFetch<{ message: string }>(`/api/v1/school/students/${linkStudentTarget.id}/link-guardian`, {
         method: 'POST',
         body: JSON.stringify({
+          guardianUid: linkGuardianUid.trim() || undefined,
           guardianName: linkGuardianName.trim(),
           guardianPhone: linkGuardianPhone.trim(),
           guardianEmail: linkGuardianEmail.trim().toLowerCase(),
         }),
       });
       setLinkStudentTarget(null);
+      setLinkGuardianUid('');
       setLinkGuardianName('');
       setLinkGuardianPhone('+244 9');
       setLinkGuardianEmail('');
@@ -799,6 +884,7 @@ export function SchoolPortalView() {
 
   const school = data?.school;
   const studentsList = data?.students ?? [];
+  const schoolParentsList = data?.parents ?? [];
   const schoolDriversList = data?.drivers ?? [];
   const manageableSchoolDrivers = schoolDriversList.filter((d) => d.canManage && d.verificationStatus !== 'suspended');
   const schoolVehiclesList = data?.vehicles ?? [];
@@ -1272,8 +1358,10 @@ export function SchoolPortalView() {
                             <button
                               onClick={() => {
                                 setLinkStudentTarget({ id: st.id, fullName: st.fullName });
+                                setLinkGuardianUid(st.guardianUid ?? '');
                                 setLinkGuardianName(st.guardianName === 'Por vincular' ? '' : st.guardianName);
                                 setLinkGuardianPhone(st.guardianPhone === '—' ? '+244 9' : st.guardianPhone);
+                                setLinkGuardianEmail(st.guardianEmail ?? '');
                               }}
                               className="px-2.5 py-1 rounded-lg bg-slide-bg border border-white/15 hover:bg-white/10 text-[11px] font-semibold cursor-pointer"
                             >
@@ -1282,6 +1370,98 @@ export function SchoolPortalView() {
                           </td>
                         </tr>
                       ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {tab === 'Encarregados' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap justify-between items-center gap-3">
+                  <div className="text-xs text-slide-dim">
+                    Crie e gira as contas de encarregados de educação desta escola. Ao criar um encarregado aqui, ele já pode iniciar sessão na App Cliente MôBus.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setParentForm({ fullName: '', email: '', phone: '+244 9', password: '', studentIds: [] });
+                      setParentModalOpen(true);
+                    }}
+                    className="rounded-xl bg-slide-accent text-white px-4 py-2 text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Criar Encarregado</span>
+                  </button>
+                </div>
+
+                <div className="rounded-2xl border border-white/10 bg-slide-surface overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slide-paper-ink text-slide-dim uppercase text-[10px] tracking-wider border-b border-white/10">
+                        <th className="p-3.5">Encarregado(a)</th>
+                        <th className="p-3.5">E-mail / Telefone</th>
+                        <th className="p-3.5">Educandos Alocados</th>
+                        <th className="p-3.5">Estado</th>
+                        <th className="p-3.5 text-right">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/10">
+                      {schoolParentsList.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="p-8 text-center text-slide-dim">
+                            Nenhum encarregado criado para esta escola ainda. Clique em <strong className="text-white">Criar Encarregado</strong> para adicionar o primeiro.
+                          </td>
+                        </tr>
+                      ) : (
+                        schoolParentsList.map((parent) => (
+                          <tr key={parent.uid} className="hover:bg-white/[0.03]">
+                            <td className="p-3.5 font-bold text-white">{parent.fullName}</td>
+                            <td className="p-3.5">
+                              <div className="text-white">{parent.email}</div>
+                              <div className="text-[11px] font-mono text-slide-dim">{parent.phone || '—'}</div>
+                            </td>
+                            <td className="p-3.5">
+                              {parent.linkedStudentNames.length === 0 ? (
+                                <span className="text-slide-dim text-[11px]">Sem aluno associado</span>
+                              ) : (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {parent.linkedStudentNames.map((name, idx) => (
+                                    <span
+                                      key={`${parent.uid}-${idx}`}
+                                      className="px-2 py-0.5 rounded-md bg-white/10 text-white text-[11px] font-semibold"
+                                    >
+                                      {name}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-3.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                                  parent.active
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : 'bg-red-500/15 text-red-300'
+                                }`}
+                              >
+                                {parent.active ? 'Ativa' : 'Suspensa'}
+                              </span>
+                            </td>
+                            <td className="p-3.5 text-right">
+                              <button
+                                type="button"
+                                disabled={submitting}
+                                onClick={() => void handleToggleParentActive(parent)}
+                                className="px-2.5 py-1 rounded-lg bg-slide-bg border border-white/15 hover:bg-white/10 text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                              >
+                                <Power className="w-3 h-3" />
+                                <span>{parent.active ? 'Suspender' : 'Reativar'}</span>
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -2097,6 +2277,32 @@ export function SchoolPortalView() {
                   className="rounded-xl bg-slide-bg border border-white/15 px-3 py-2.5 text-white outline-none"
                 />
               </div>
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slide-dim uppercase tracking-wider">
+                  Encarregado Registado (opcional)
+                </label>
+                <select
+                  value={selectedNewStudentParentUid}
+                  onChange={(e) => {
+                    const uid = e.target.value;
+                    setSelectedNewStudentParentUid(uid);
+                    const picked = schoolParentsList.find((p) => p.uid === uid);
+                    if (picked) {
+                      setGuardianName(picked.fullName);
+                      setGuardianPhone(picked.phone || '+244 9');
+                      setGuardianEmail(picked.email);
+                    }
+                  }}
+                  className="w-full rounded-xl bg-slide-bg border border-white/15 px-3 py-2.5 text-white outline-none"
+                >
+                  <option value="">— Escolher encarregado ou preencher abaixo —</option>
+                  {schoolParentsList.map((p) => (
+                    <option key={p.uid} value={p.uid}>
+                      {p.fullName} ({p.email})
+                    </option>
+                  ))}
+                </select>
+              </div>
               <input
                 required
                 value={guardianName}
@@ -2117,7 +2323,95 @@ export function SchoolPortalView() {
                 className="w-full rounded-xl bg-slide-accent text-white py-3 font-bold cursor-pointer inline-flex items-center justify-center gap-2"
               >
                 <Plus className="w-4 h-4" />
-                <span>{submitting ? 'A guardar...' : 'Submeter para Aprovação MôBus'}</span>
+                <span>{submitting ? 'A guardar...' : 'Submeter Aluno & Gerar PIN'}</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Create School Parent Account */}
+      {parentModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-slide-paper-ink border border-white/15 p-6 space-y-4">
+            <div className="flex justify-between items-center">
+              <h3 className="text-base font-black">Criar Encarregado da Escola</h3>
+              <button onClick={() => setParentModalOpen(false)} className="p-1.5 rounded-full bg-slide-surface text-slide-dim cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slide-dim">
+              A conta será criada diretamente para <strong className="text-white">{school?.name ?? 'esta escola'}</strong>. O encarregado poderá iniciar sessão na App MôBus Cliente com este e-mail e palavra-passe.
+            </p>
+            <form onSubmit={handleCreateSchoolParent} className="space-y-3 text-xs">
+              <input
+                required
+                value={parentForm.fullName}
+                onChange={(e) => setParentForm((f) => ({ ...f, fullName: e.target.value }))}
+                placeholder="Nome completo do encarregado(a)"
+                className="w-full rounded-xl bg-slide-bg border border-white/15 px-3 py-2.5 text-white outline-none"
+              />
+              <input
+                required
+                type="email"
+                value={parentForm.email}
+                onChange={(e) => setParentForm((f) => ({ ...f, email: e.target.value }))}
+                placeholder="E-mail de acesso (ex: pai@gmail.com)"
+                className="w-full rounded-xl bg-slide-bg border border-white/15 px-3 py-2.5 text-white outline-none"
+              />
+              <input
+                required
+                value={parentForm.phone}
+                onChange={(e) => setParentForm((f) => ({ ...f, phone: e.target.value }))}
+                placeholder="Telefone (+244 9xx xxx xxx)"
+                className="w-full rounded-xl bg-slide-bg border border-white/15 px-3 py-2.5 text-white font-mono outline-none"
+              />
+              <input
+                required
+                type="password"
+                minLength={6}
+                value={parentForm.password}
+                onChange={(e) => setParentForm((f) => ({ ...f, password: e.target.value }))}
+                placeholder="Palavra-passe inicial (mín. 6 caracteres)"
+                className="w-full rounded-xl bg-slide-bg border border-white/15 px-3 py-2.5 text-white outline-none"
+              />
+              {studentsList.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="text-[11px] font-bold text-slide-dim uppercase tracking-wider">
+                    Alocar alunos já registados (opcional)
+                  </div>
+                  <div className="max-h-32 overflow-y-auto rounded-xl bg-slide-bg border border-white/10 p-2 space-y-1">
+                    {studentsList.map((st) => {
+                      const checked = parentForm.studentIds.includes(st.id);
+                      return (
+                        <label key={st.id} className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-white/5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setParentForm((f) => ({
+                                ...f,
+                                studentIds: e.target.checked
+                                  ? [...f.studentIds, st.id]
+                                  : f.studentIds.filter((id) => id !== st.id),
+                              }));
+                            }}
+                          />
+                          <span className="text-white font-semibold">{st.fullName}</span>
+                          <span className="text-[10px] text-slide-dim ml-auto">{st.routeCode}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full rounded-xl bg-slide-accent text-white py-3 font-bold cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>{submitting ? 'A criar conta...' : 'Criar Conta de Encarregado'}</span>
               </button>
             </form>
           </div>
@@ -2135,15 +2429,43 @@ export function SchoolPortalView() {
               </button>
             </div>
             <p className="text-xs text-slide-dim">
-              Aluno(a): <strong className="text-white">{linkStudentTarget.fullName}</strong>. O educando e o PIN ficam disponíveis após a Administração criar a conta deste e-mail e o encarregado iniciar sessão na App Cliente.
+              Aluno(a): <strong className="text-white">{linkStudentTarget.fullName}</strong>. Selecione um encarregado criado no separador <strong className="text-white">Encarregados</strong> para vincular imediatamente à App Cliente.
             </p>
             <form onSubmit={handleLinkGuardian} className="space-y-3 text-xs">
+              {schoolParentsList.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold text-slide-dim uppercase tracking-wider">
+                    Selecionar Encarregado da Escola
+                  </label>
+                  <select
+                    value={linkGuardianUid}
+                    onChange={(e) => {
+                      const uid = e.target.value;
+                      setLinkGuardianUid(uid);
+                      const picked = schoolParentsList.find((p) => p.uid === uid);
+                      if (picked) {
+                        setLinkGuardianName(picked.fullName);
+                        setLinkGuardianPhone(picked.phone || '+244 9');
+                        setLinkGuardianEmail(picked.email);
+                      }
+                    }}
+                    className="w-full rounded-xl bg-slide-bg border border-white/15 px-3 py-2.5 text-white outline-none"
+                  >
+                    <option value="">— Escolher encarregado registado —</option>
+                    {schoolParentsList.map((p) => (
+                      <option key={p.uid} value={p.uid}>
+                        {p.fullName} ({p.email})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <input
                 required
                 type="email"
                 value={linkGuardianEmail}
                 onChange={(e) => setLinkGuardianEmail(e.target.value)}
-                placeholder="E-mail da conta criada pelo Admin"
+                placeholder="E-mail da conta do encarregado"
                 className="w-full rounded-xl bg-slide-bg border border-white/15 px-3 py-2.5 text-white outline-none"
               />
               <input
