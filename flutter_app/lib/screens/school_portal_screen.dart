@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -7,6 +8,7 @@ import '../models/mobus_models.dart';
 import '../services/firebase_service.dart';
 import '../theme/mobus_theme.dart';
 import '../widgets/live_route_map.dart';
+import '../widgets/mobus_avatar.dart';
 
 class SchoolPortalScreen extends StatefulWidget {
   const SchoolPortalScreen({super.key});
@@ -20,6 +22,7 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
   String _studentQuery = '';
   String _studentRouteFilter = 'ALL';
   final Set<int> _revealedPins = {};
+  final ImagePicker _imagePicker = ImagePicker();
 
   void _showSnack(String message, {bool isError = false}) {
     if (!mounted) return;
@@ -60,6 +63,122 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
 
   // ---- Dialogs ----
 
+  Widget _buildDialogPhotoPicker({
+    required String label,
+    required String name,
+    required String? photoUrl,
+    required bool picking,
+    required VoidCallback onPick,
+    required VoidCallback onClear,
+  }) {
+    final hasPhoto = (photoUrl ?? '').trim().isNotEmpty;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF4F4F5),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE4E4E7)),
+      ),
+      child: Row(
+        children: [
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              MobusAvatar(
+                photoUrl: photoUrl,
+                name: name.isEmpty ? label : name,
+                size: 52,
+                backgroundColor: const Color(0xFF18181B),
+                foregroundColor: Colors.white,
+                fallbackIcon: name.trim().isEmpty ? Icons.person_rounded : null,
+              ),
+              Positioned(
+                bottom: -2,
+                right: -2,
+                child: InkWell(
+                  onTap: picking ? null : onPick,
+                  child: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      color: MobusColors.red,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                    child: const Icon(Icons.camera_alt_rounded,
+                        size: 11, color: Colors.white),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF09090B),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        backgroundColor: Colors.white,
+                      ),
+                      onPressed: picking ? null : onPick,
+                      icon: const Icon(Icons.photo_library_outlined,
+                          size: 14, color: Color(0xFF09090B)),
+                      label: Text(
+                        picking
+                            ? 'A carregar...'
+                            : (hasPhoto ? 'Alterar' : 'Carregar'),
+                        style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF09090B)),
+                      ),
+                    ),
+                    if (hasPhoto)
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 4),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: picking ? null : onClear,
+                        child: const Text(
+                          'Remover',
+                          style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: MobusColors.red),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _showAddStudentDialog(
     MobusFirebaseService service,
     int schoolId,
@@ -72,6 +191,8 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
     final emailCtrl = TextEditingController();
     String selectedRoute =
         routes.isNotEmpty ? routes.first.code : 'ROTA-A';
+    String? photoUrl;
+    bool pickingPhoto = false;
     bool saving = false;
 
     await showDialog<void>(
@@ -83,9 +204,29 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                _buildDialogPhotoPicker(
+                  label: 'Fotografia do Aluno (opcional)',
+                  name: nameCtrl.text,
+                  photoUrl: photoUrl,
+                  picking: pickingPhoto,
+                  onPick: () async {
+                    try {
+                      setDialog(() => pickingPhoto = true);
+                      final url =
+                          await pickAndCompressAvatarDataUrl(_imagePicker);
+                      if (url != null) setDialog(() => photoUrl = url);
+                    } catch (e) {
+                      _showSnack('Erro ao carregar foto: $e', isError: true);
+                    } finally {
+                      setDialog(() => pickingPhoto = false);
+                    }
+                  },
+                  onClear: () => setDialog(() => photoUrl = null),
+                ),
                 TextField(
                   controller: nameCtrl,
                   textCapitalization: TextCapitalization.words,
+                  onChanged: (_) => setDialog(() {}),
                   decoration: const InputDecoration(labelText: 'Nome do Aluno *'),
                 ),
                 const SizedBox(height: 8),
@@ -172,6 +313,7 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
                               : guardianCtrl.text,
                           guardianPhone: phoneCtrl.text,
                           guardianEmail: emailCtrl.text,
+                          photoUrl: photoUrl,
                         );
                         if (ctx.mounted) Navigator.pop(ctx);
                         _showSnack('Aluno registado! PIN inicial: $pin');
@@ -192,6 +334,169 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
     guardianCtrl.dispose();
     phoneCtrl.dispose();
     emailCtrl.dispose();
+  }
+
+  Future<void> _showEditStudentDialog(
+    MobusFirebaseService service,
+    StudentModel student,
+    List<RouteModel> routes,
+  ) async {
+    final nameCtrl = TextEditingController(text: student.fullName);
+    final stopCtrl = TextEditingController(text: student.stopName);
+    final guardianCtrl = TextEditingController(text: student.guardianName);
+    final phoneCtrl = TextEditingController(text: student.guardianPhone);
+    final emailCtrl = TextEditingController(text: student.guardianEmail ?? '');
+    final routeCodes = routes.map((r) => r.code).toSet();
+    String selectedRoute = student.routeCode;
+    if (routeCodes.isNotEmpty && !routeCodes.contains(selectedRoute)) {
+      selectedRoute = routes.first.code;
+    }
+    final routeCtrl = TextEditingController(text: selectedRoute);
+    String? photoUrl = student.photoUrl;
+    bool photoChanged = false;
+    bool pickingPhoto = false;
+    bool saving = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: Text('Editar Aluno · ${student.fullName}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildDialogPhotoPicker(
+                  label: 'Fotografia do Aluno',
+                  name: nameCtrl.text,
+                  photoUrl: photoUrl,
+                  picking: pickingPhoto,
+                  onPick: () async {
+                    try {
+                      setDialog(() => pickingPhoto = true);
+                      final url =
+                          await pickAndCompressAvatarDataUrl(_imagePicker);
+                      if (url != null) {
+                        setDialog(() {
+                          photoUrl = url;
+                          photoChanged = true;
+                        });
+                      }
+                    } catch (e) {
+                      _showSnack('Erro ao carregar foto: $e', isError: true);
+                    } finally {
+                      setDialog(() => pickingPhoto = false);
+                    }
+                  },
+                  onClear: () => setDialog(() {
+                    photoUrl = null;
+                    photoChanged = true;
+                  }),
+                ),
+                TextField(
+                  controller: nameCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  onChanged: (_) => setDialog(() {}),
+                  decoration: const InputDecoration(labelText: 'Nome do Aluno *'),
+                ),
+                const SizedBox(height: 8),
+                if (routes.isNotEmpty)
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedRoute,
+                    decoration: const InputDecoration(labelText: 'Rota'),
+                    items: routes
+                        .map((r) => DropdownMenuItem(
+                              value: r.code,
+                              child: Text('${r.code} · ${r.name}',
+                                  overflow: TextOverflow.ellipsis),
+                            ))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDialog(() => selectedRoute = v);
+                    },
+                  )
+                else
+                  TextField(
+                    controller: routeCtrl,
+                    onChanged: (v) => selectedRoute = v.trim().toUpperCase(),
+                    decoration: const InputDecoration(labelText: 'Código da Rota'),
+                  ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: stopCtrl,
+                  decoration: const InputDecoration(labelText: 'Paragem *'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: guardianCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  decoration:
+                      const InputDecoration(labelText: 'Nome do Encarregado'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration:
+                      const InputDecoration(labelText: 'Telefone Encarregado'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(
+                    labelText: 'E-mail Encarregado (opcional)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (nameCtrl.text.trim().isEmpty) {
+                        _showSnack('Indique o nome do aluno.', isError: true);
+                        return;
+                      }
+                      setDialog(() => saving = true);
+                      try {
+                        await service.updateStudent(
+                          studentId: student.id,
+                          fullName: nameCtrl.text,
+                          routeCode: selectedRoute,
+                          stopName: stopCtrl.text,
+                          guardianName: guardianCtrl.text,
+                          guardianPhone: phoneCtrl.text,
+                          guardianEmail: emailCtrl.text,
+                          photoUrl: photoUrl,
+                          updatePhoto: photoChanged,
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        _showSnack('Dados do aluno atualizados.');
+                      } catch (e) {
+                        setDialog(() => saving = false);
+                        _showSnack('Erro ao atualizar aluno: $e', isError: true);
+                      }
+                    },
+              child: Text(saving ? 'A guardar...' : 'Guardar'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    nameCtrl.dispose();
+    stopCtrl.dispose();
+    guardianCtrl.dispose();
+    phoneCtrl.dispose();
+    emailCtrl.dispose();
+    routeCtrl.dispose();
   }
 
   Future<void> _showLinkGuardianDialog(
@@ -329,6 +634,8 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
     final categoryCtrl =
         TextEditingController(text: 'Pesados Profissional D');
     final expiryCtrl = TextEditingController(text: '2028-12-31');
+    String? photoUrl;
+    bool pickingPhoto = false;
     bool saving = false;
 
     await showDialog<void>(
@@ -340,9 +647,29 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                _buildDialogPhotoPicker(
+                  label: 'Fotografia do Motorista (opcional)',
+                  name: nameCtrl.text,
+                  photoUrl: photoUrl,
+                  picking: pickingPhoto,
+                  onPick: () async {
+                    try {
+                      setDialog(() => pickingPhoto = true);
+                      final url =
+                          await pickAndCompressAvatarDataUrl(_imagePicker);
+                      if (url != null) setDialog(() => photoUrl = url);
+                    } catch (e) {
+                      _showSnack('Erro ao carregar foto: $e', isError: true);
+                    } finally {
+                      setDialog(() => pickingPhoto = false);
+                    }
+                  },
+                  onClear: () => setDialog(() => photoUrl = null),
+                ),
                 TextField(
                   controller: nameCtrl,
                   textCapitalization: TextCapitalization.words,
+                  onChanged: (_) => setDialog(() {}),
                   decoration: const InputDecoration(labelText: 'Nome completo *'),
                 ),
                 const SizedBox(height: 8),
@@ -396,12 +723,146 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
                           licenceNumber: licenceCtrl.text,
                           licenceCategory: categoryCtrl.text,
                           licenceExpiry: expiryCtrl.text,
+                          photoUrl: photoUrl,
                         );
                         if (ctx.mounted) Navigator.pop(ctx);
                         _showSnack('Motorista adicionado com sucesso.');
                       } catch (e) {
                         setDialog(() => saving = false);
                         _showSnack('Erro ao criar motorista: $e', isError: true);
+                      }
+                    },
+              child: Text(saving ? 'A guardar...' : 'Guardar'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    nameCtrl.dispose();
+    phoneCtrl.dispose();
+    licenceCtrl.dispose();
+    categoryCtrl.dispose();
+    expiryCtrl.dispose();
+  }
+
+  Future<void> _showEditDriverDialog(
+    MobusFirebaseService service,
+    DriverModel driver,
+  ) async {
+    final nameCtrl = TextEditingController(text: driver.fullName);
+    final phoneCtrl = TextEditingController(text: driver.phone);
+    final licenceCtrl = TextEditingController(text: driver.licenceNumber);
+    final categoryCtrl = TextEditingController(text: driver.licenceCategory);
+    final expiryCtrl =
+        TextEditingController(text: driver.licenceExpiry ?? '2028-12-31');
+    String? photoUrl = driver.photoUrl;
+    bool photoChanged = false;
+    bool pickingPhoto = false;
+    bool saving = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: Text('Editar Motorista · ${driver.fullName}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildDialogPhotoPicker(
+                  label: 'Fotografia do Motorista',
+                  name: nameCtrl.text,
+                  photoUrl: photoUrl,
+                  picking: pickingPhoto,
+                  onPick: () async {
+                    try {
+                      setDialog(() => pickingPhoto = true);
+                      final url =
+                          await pickAndCompressAvatarDataUrl(_imagePicker);
+                      if (url != null) {
+                        setDialog(() {
+                          photoUrl = url;
+                          photoChanged = true;
+                        });
+                      }
+                    } catch (e) {
+                      _showSnack('Erro ao carregar foto: $e', isError: true);
+                    } finally {
+                      setDialog(() => pickingPhoto = false);
+                    }
+                  },
+                  onClear: () => setDialog(() {
+                    photoUrl = null;
+                    photoChanged = true;
+                  }),
+                ),
+                TextField(
+                  controller: nameCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  onChanged: (_) => setDialog(() {}),
+                  decoration: const InputDecoration(labelText: 'Nome completo *'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(labelText: 'Telefone *'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: licenceCtrl,
+                  decoration:
+                      const InputDecoration(labelText: 'Número da Carta *'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: categoryCtrl,
+                  decoration: const InputDecoration(labelText: 'Categoria'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: expiryCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Validade da Carta (AAAA-MM-DD)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (nameCtrl.text.trim().isEmpty ||
+                          licenceCtrl.text.trim().isEmpty) {
+                        _showSnack('Preencha o nome e o número da carta.',
+                            isError: true);
+                        return;
+                      }
+                      setDialog(() => saving = true);
+                      try {
+                        await service.updateDriver(
+                          driverId: driver.id,
+                          fullName: nameCtrl.text,
+                          phone: phoneCtrl.text,
+                          licenceNumber: licenceCtrl.text,
+                          licenceCategory: categoryCtrl.text,
+                          licenceExpiry: expiryCtrl.text,
+                          photoUrl: photoUrl,
+                          updatePhoto: photoChanged,
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        _showSnack('Motorista atualizado com sucesso.');
+                      } catch (e) {
+                        setDialog(() => saving = false);
+                        _showSnack('Erro ao atualizar motorista: $e',
+                            isError: true);
                       }
                     },
               child: Text(saving ? 'A guardar...' : 'Guardar'),
@@ -1430,6 +1891,14 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
                               children: [
                                 Row(
                                   children: [
+                                    MobusAvatar(
+                                      photoUrl: st.photoUrl,
+                                      name: st.fullName,
+                                      size: 38,
+                                      backgroundColor: const Color(0xFF18181B),
+                                      foregroundColor: Colors.white,
+                                    ),
+                                    const SizedBox(width: 10),
                                     Expanded(
                                       child: Text(
                                         st.fullName,
@@ -1553,6 +2022,14 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
                                     ],
                                     IconButton(
                                       visualDensity: VisualDensity.compact,
+                                      tooltip: 'Editar aluno',
+                                      icon: const Icon(Icons.edit_rounded,
+                                          size: 18, color: Color(0xFF09090B)),
+                                      onPressed: () => _showEditStudentDialog(
+                                          service, st, routes),
+                                    ),
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
                                       tooltip: 'Vincular encarregado',
                                       icon: const Icon(Icons.link_rounded,
                                           size: 18, color: MobusColors.info),
@@ -1620,11 +2097,13 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
                         children: [
                           Row(
                             children: [
-                              CircleAvatar(
+                              MobusAvatar(
+                                photoUrl: d.photoUrl,
+                                name: d.fullName,
+                                size: 42,
                                 backgroundColor:
                                     statusColor.withValues(alpha: 0.14),
-                                child: Icon(Icons.person_rounded,
-                                    color: statusColor),
+                                foregroundColor: statusColor,
                               ),
                               const SizedBox(width: 12),
                               Expanded(
@@ -1702,6 +2181,13 @@ class _SchoolPortalScreenState extends State<SchoolPortalScreen> {
                                   ),
                                 ),
                               const Spacer(),
+                              IconButton(
+                                tooltip: 'Editar motorista',
+                                icon: const Icon(Icons.edit_rounded,
+                                    color: Color(0xFF09090B), size: 19),
+                                onPressed: () =>
+                                    _showEditDriverDialog(service, d),
+                              ),
                               IconButton(
                                 tooltip: 'Ligar motorista',
                                 icon: const Icon(Icons.call_rounded,

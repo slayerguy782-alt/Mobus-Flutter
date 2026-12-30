@@ -11,6 +11,7 @@ import '../models/mobus_models.dart';
 import '../services/firebase_service.dart';
 import '../theme/mobus_theme.dart';
 import '../widgets/live_route_map.dart';
+import '../widgets/mobus_avatar.dart';
 import '../widgets/mobus_bottom_nav.dart';
 import '../widgets/mobus_modals.dart';
 import 'legal_compliance_screen.dart';
@@ -2036,6 +2037,15 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                                       children: [
                                         Row(
                                           children: [
+                                            MobusAvatar(
+                                              photoUrl: st.photoUrl,
+                                              name: st.fullName,
+                                              size: 32,
+                                              backgroundColor: const Color(0xFF27272A),
+                                              foregroundColor: Colors.white,
+                                              borderColor: Colors.white.withValues(alpha: 0.16),
+                                            ),
+                                            const SizedBox(width: 9),
                                             Expanded(
                                               child: Column(
                                                 crossAxisAlignment:

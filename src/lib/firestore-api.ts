@@ -79,6 +79,63 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+function sanitizePhotoUrl(raw: unknown): string | null {
+  if (raw == null) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 40000) {
+    throw new Error('A fotografia é demasiado grande. Escolha uma imagem mais leve.');
+  }
+  if (
+    !trimmed.startsWith('data:image/jpeg;base64,') &&
+    !trimmed.startsWith('data:image/png;base64,') &&
+    !trimmed.startsWith('data:image/webp;base64,') &&
+    !trimmed.startsWith('https://')
+  ) {
+    throw new Error('Formato de imagem inválido.');
+  }
+  return trimmed;
+}
+
+async function syncDriverPhotoToStudentsAndTrips(
+  driverId: number,
+  photoUrl: string | null,
+  includeTrips: boolean
+): Promise<void> {
+  try {
+    const vehSnap = await getDocs(
+      query(collection(db, 'vehicles'), where('assignedDriverId', '==', driverId), limit(20))
+    );
+    const routeCodes = Array.from(
+      new Set(
+        vehSnap.docs
+          .map((d) => String((d.data() as Record<string, unknown>).routeCode ?? '').trim().toUpperCase())
+          .filter(Boolean)
+      )
+    );
+    for (const rc of routeCodes) {
+      const stuSnap = await getDocs(
+        query(collection(db, 'students'), where('routeCode', '==', rc), limit(100))
+      );
+      await Promise.all(
+        stuSnap.docs.map((sd) =>
+          updateDoc(doc(db, 'students', sd.id), { assignedDriverPhotoUrl: photoUrl })
+        )
+      );
+    }
+    if (includeTrips) {
+      const tripSnap = await getDocs(
+        query(collection(db, 'trips'), where('driverId', '==', driverId), limit(40))
+      );
+      await Promise.all(
+        tripSnap.docs.map((td) => updateDoc(doc(db, 'trips', td.id), { driverPhotoUrl: photoUrl }))
+      );
+    }
+  } catch {
+    // Non-fatal denormalization sync (e.g. school_admin cannot update trips)
+  }
+}
+
 function todayDateStr(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -1219,6 +1276,7 @@ export async function dispatchFirestoreApi(
     const sid = Number(body.schoolId ?? user.schoolId ?? 1);
     const pin = generateFourDigitPin();
     const requestedGuardianUid = String(body.guardianUid ?? '').trim();
+    const photoUrl = body.photoUrl !== undefined ? sanitizePhotoUrl(body.photoUrl) : null;
     const student = {
       id,
       fullName: String(body.fullName ?? 'Novo Aluno').trim(),
@@ -1234,6 +1292,7 @@ export async function dispatchFirestoreApi(
       guardianName: String(body.guardianName ?? 'Encarregado').trim(),
       guardianPhone: String(body.guardianPhone ?? '+244 923 000 000').trim(),
       guardianEmail: body.guardianEmail ? String(body.guardianEmail).trim().toLowerCase() : null,
+      photoUrl,
       handoverPin: pin,
       handoverPinStatus: 'active',
       handoverPinMasked: '••••',
@@ -1248,6 +1307,30 @@ export async function dispatchFirestoreApi(
         ? `Aluno registado e alocado ao encarregado. PIN inicial: ${pin}`
         : `Aluno registado com sucesso. PIN inicial: ${pin}`,
     };
+  }
+
+  const schoolStudentEditMatch = /^\/api\/v1\/school\/students\/(\d+)$/.exec(path);
+  if (schoolStudentEditMatch && (method === 'PATCH' || method === 'PUT')) {
+    const patch: Record<string, unknown> = {};
+    if (body.fullName !== undefined) patch.fullName = String(body.fullName).trim();
+    if (body.routeCode !== undefined) patch.routeCode = String(body.routeCode).trim().toUpperCase();
+    if (body.stopName !== undefined) patch.stopName = String(body.stopName).trim();
+    if (body.shift !== undefined && ['morning', 'afternoon', 'both'].includes(String(body.shift))) {
+      patch.shift = String(body.shift);
+    }
+    if (body.pinPolicy !== undefined && ['boarding', 'dropoff', 'both'].includes(String(body.pinPolicy))) {
+      patch.pinPolicy = String(body.pinPolicy);
+    }
+    if (body.guardianName !== undefined) patch.guardianName = String(body.guardianName).trim();
+    if (body.guardianPhone !== undefined) patch.guardianPhone = String(body.guardianPhone).trim();
+    if (body.guardianEmail !== undefined) {
+      patch.guardianEmail = String(body.guardianEmail).trim().toLowerCase() || null;
+    }
+    if (body.photoUrl !== undefined) {
+      patch.photoUrl = sanitizePhotoUrl(body.photoUrl);
+    }
+    await updateDoc(doc(db, 'students', schoolStudentEditMatch[1]!), patch);
+    return { ok: true, message: 'Dados do educando atualizados com sucesso.' };
   }
 
   const schoolLinkGuardianMatch = /^\/api\/v1\/school\/students\/(\d+)\/link-guardian$/.exec(path);
@@ -1345,6 +1428,7 @@ export async function dispatchFirestoreApi(
 
   if (path === '/api/v1/school/drivers' && method === 'POST') {
     const id = nextNumericId();
+    const photoUrl = body.photoUrl !== undefined ? sanitizePhotoUrl(body.photoUrl) : null;
     const driver = {
       id,
       fullName: String(body.fullName ?? 'Novo Motorista').trim(),
@@ -1361,6 +1445,7 @@ export async function dispatchFirestoreApi(
       ratingAvg: '5.0',
       tripsCompleted: 0,
       monthlyCompensationAoa: 33000,
+      photoUrl,
       createdAt: nowIso(),
     };
     await setDoc(doc(db, 'drivers', String(id)), driver);
@@ -1409,6 +1494,7 @@ export async function dispatchFirestoreApi(
 
   const schoolDriverMatch = /^\/api\/v1\/school\/drivers\/(\d+)$/.exec(path);
   if (schoolDriverMatch && (method === 'PATCH' || method === 'PUT')) {
+    const drvIdStr = schoolDriverMatch[1]!;
     const patch: Record<string, unknown> = {};
     if (body.fullName !== undefined) patch.fullName = String(body.fullName).trim();
     if (body.phone !== undefined) patch.phone = String(body.phone).trim();
@@ -1421,7 +1507,17 @@ export async function dispatchFirestoreApi(
     ) {
       patch.availabilityStatus = String(body.availabilityStatus);
     }
-    await updateDoc(doc(db, 'drivers', schoolDriverMatch[1]!), patch);
+    if (body.photoUrl !== undefined) {
+      patch.photoUrl = sanitizePhotoUrl(body.photoUrl);
+    }
+    await updateDoc(doc(db, 'drivers', drvIdStr), patch);
+    if (body.photoUrl !== undefined) {
+      await syncDriverPhotoToStudentsAndTrips(
+        Number(drvIdStr),
+        patch.photoUrl as string | null,
+        ADMIN_STAFF_ROLES.includes(user.primaryRole)
+      );
+    }
     return { ok: true, driver: patch, message: 'Motorista atualizado com sucesso.' };
   }
 
@@ -1787,7 +1883,15 @@ export async function dispatchFirestoreApi(
 
   const adminDriverMatch = /^\/api\/v1\/admin\/drivers\/(\d+)$/.exec(path);
   if (adminDriverMatch && (method === 'PATCH' || method === 'PUT')) {
-    await updateDoc(doc(db, 'drivers', adminDriverMatch[1]!), body);
+    const drvIdStr = adminDriverMatch[1]!;
+    const patch: Record<string, unknown> = { ...body };
+    if (body.photoUrl !== undefined) {
+      patch.photoUrl = sanitizePhotoUrl(body.photoUrl);
+    }
+    await updateDoc(doc(db, 'drivers', drvIdStr), patch);
+    if (body.photoUrl !== undefined) {
+      await syncDriverPhotoToStudentsAndTrips(Number(drvIdStr), patch.photoUrl as string | null, true);
+    }
     return { ok: true, message: 'Motorista atualizado com sucesso.' };
   }
 
@@ -1811,6 +1915,7 @@ export async function dispatchFirestoreApi(
   if (path === '/api/v1/admin/students' && method === 'POST') {
     const id = nextNumericId();
     const pin = generateFourDigitPin();
+    const photoUrl = body.photoUrl !== undefined ? sanitizePhotoUrl(body.photoUrl) : null;
     const student = {
       id,
       fullName: String(body.fullName ?? 'Novo Aluno'),
@@ -1825,6 +1930,7 @@ export async function dispatchFirestoreApi(
       guardianUid: user.uid,
       guardianName: String(body.guardianName ?? 'Encarregado'),
       guardianPhone: String(body.guardianPhone ?? '+244 923 000 000'),
+      photoUrl,
       handoverPin: pin,
       handoverPinStatus: 'active',
       handoverPinMasked: '••••',
@@ -1849,7 +1955,11 @@ export async function dispatchFirestoreApi(
 
   const adminStudentMatch = /^\/api\/v1\/admin\/students\/(\d+)$/.exec(path);
   if (adminStudentMatch && (method === 'PATCH' || method === 'PUT')) {
-    await updateDoc(doc(db, 'students', adminStudentMatch[1]!), body);
+    const patch: Record<string, unknown> = { ...body };
+    if (body.photoUrl !== undefined) {
+      patch.photoUrl = sanitizePhotoUrl(body.photoUrl);
+    }
+    await updateDoc(doc(db, 'students', adminStudentMatch[1]!), patch);
     return { ok: true, message: 'Aluno atualizado.' };
   }
 

@@ -751,43 +751,44 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-
-                  // Universal circular red SOS badge matching NativeMobileApp.tsx
-                  InkWell(
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: () => showMobusSosSheet(
-                      context: context,
-                      service: service,
-                      darkMode: isDriverMode,
-                      roleLabel: tabs[safeIndex].label,
-                    ),
-                    child: Container(
-                      width: 30,
-                      height: 30,
-                      alignment: Alignment.center,
-                      decoration: const BoxDecoration(
-                        color: MobusColors.red,
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black38,
-                            blurRadius: 6,
-                            offset: Offset(0, 2),
-                          ),
-                        ],
+                  if (isDriverMode) ...[
+                    const SizedBox(width: 6),
+                    // Driver-only circular red SOS badge matching NativeMobileApp.tsx
+                    InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => showMobusSosSheet(
+                        context: context,
+                        service: service,
+                        darkMode: isDriverMode,
+                        roleLabel: tabs[safeIndex].label,
                       ),
-                      child: const Text(
-                        'SOS',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: -0.2,
+                      child: Container(
+                        width: 30,
+                        height: 30,
+                        alignment: Alignment.center,
+                        decoration: const BoxDecoration(
+                          color: MobusColors.red,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black38,
+                              blurRadius: 6,
+                              offset: Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: const Text(
+                          'SOS',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 9,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -0.2,
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                   const SizedBox(width: 6),
 
                   // Sign-out button with confirmation dialog

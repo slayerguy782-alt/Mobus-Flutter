@@ -58,6 +58,7 @@ import {
 } from "lucide-react";
 import { LuandaMap, type LuandaFleetMarker } from "@/components/LuandaMap";
 import { AuthGatePanel } from "@/components/AuthGatePanel";
+import { PhotoAvatarPicker } from "@/components/PhotoAvatarPicker";
 import { ROLE_LABELS, useAuth, type MoBussRole } from "@/contexts/AuthContext";
 import { APP_TARGET } from "@/lib/runtime-config";
 import { useTelemetrySocket } from "@/hooks/useTelemetrySocket";
@@ -209,6 +210,7 @@ interface AdminOverviewData {
     hasLogin?: boolean;
     loginUsername?: string | null;
     loginActive?: boolean | null;
+    photoUrl?: string | null;
   }>;
   students: Array<{
     id: number;
@@ -226,6 +228,7 @@ interface AdminOverviewData {
     guardianEmail?: string | null;
     guardianName: string;
     guardianPhone: string;
+    photoUrl?: string | null;
   }>;
   trips: Array<{
     id: number;
@@ -456,6 +459,7 @@ export function AdminView({ onNavigate }: AdminViewProps) {
     pinPolicy: "boarding" | "dropoff" | "both";
     guardianName: string;
     guardianPhone: string;
+    photoUrl: string;
   } | null>(null);
   const [savingStudent, setSavingStudent] = useState(false);
   const [deleteStudentTarget, setDeleteStudentTarget] = useState<{ id: number; fullName: string; schoolName: string } | null>(null);
@@ -472,6 +476,7 @@ export function AdminView({ onNavigate }: AdminViewProps) {
     pinPolicy: "both" as "boarding" | "dropoff" | "both",
     guardianName: "",
     guardianPhone: "+244 9",
+    photoUrl: "",
   });
   const [creatingStudent, setCreatingStudent] = useState(false);
 
@@ -557,6 +562,7 @@ export function AdminView({ onNavigate }: AdminViewProps) {
     verificationStatus: "verified" | "suspended" | "pending";
     availabilityStatus: "in_service" | "available" | "off_duty";
     monthlyCompensationAoa: number;
+    photoUrl: string;
   } | null>(null);
   const [savingDriver, setSavingDriver] = useState(false);
 
@@ -1358,6 +1364,7 @@ export function AdminView({ onNavigate }: AdminViewProps) {
           pinPolicy: editingStudent.pinPolicy,
           guardianName: editingStudent.guardianName.trim(),
           guardianPhone: editingStudent.guardianPhone.trim(),
+          photoUrl: editingStudent.photoUrl.trim(),
         }),
       });
       setEditingStudent(null);
@@ -1407,6 +1414,7 @@ export function AdminView({ onNavigate }: AdminViewProps) {
           pinPolicy: newStudentForm.pinPolicy,
           guardianName: newStudentForm.guardianName.trim(),
           guardianPhone: newStudentForm.guardianPhone.trim(),
+          photoUrl: newStudentForm.photoUrl.trim() || undefined,
         }),
       });
       setNewStudentModalOpen(false);
@@ -1419,6 +1427,7 @@ export function AdminView({ onNavigate }: AdminViewProps) {
         pinPolicy: "both",
         guardianName: "",
         guardianPhone: "+244 9",
+        photoUrl: "",
       });
       showToast(res.message);
       await loadOverview();
@@ -1891,6 +1900,7 @@ export function AdminView({ onNavigate }: AdminViewProps) {
           verificationStatus: editingDriver.verificationStatus,
           availabilityStatus: editingDriver.availabilityStatus,
           monthlyCompensationAoa: Number(editingDriver.monthlyCompensationAoa) || 0,
+          photoUrl: editingDriver.photoUrl.trim(),
         }),
       });
       setEditingDriver(null);
@@ -4903,12 +4913,29 @@ export function AdminView({ onNavigate }: AdminViewProps) {
                 {driversList.map((d) => (
                   <tr key={d.id} className="hover:bg-white/[0.03] text-xs">
                     <td className="p-3.5">
-                      <div className="font-bold text-white">{d.fullName}</div>
-                      {d.hasLogin && d.loginUsername && (
-                        <div className="text-[10px] font-mono text-emerald-300">
-                          @{d.loginUsername} ({d.loginActive ? "ativo" : "suspenso"})
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-full overflow-hidden border border-white/15 bg-slide-bg shrink-0 grid place-items-center text-[11px] font-black text-white">
+                          {d.photoUrl ? (
+                            <img src={d.photoUrl} alt={d.fullName} className="w-full h-full object-cover" />
+                          ) : (
+                            d.fullName
+                              .split(/\s+/)
+                              .filter(Boolean)
+                              .slice(0, 2)
+                              .map((p) => p[0])
+                              .join("")
+                              .toUpperCase()
+                          )}
                         </div>
-                      )}
+                        <div className="min-w-0">
+                          <div className="font-bold text-white truncate">{d.fullName}</div>
+                          {d.hasLogin && d.loginUsername && (
+                            <div className="text-[10px] font-mono text-emerald-300">
+                              @{d.loginUsername} ({d.loginActive ? "ativo" : "suspenso"})
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     </td>
                     <td className="p-3.5">
                       {d.employerType === "mobuss" ? (
@@ -4970,6 +4997,7 @@ export function AdminView({ onNavigate }: AdminViewProps) {
                                 : "available"
                             ),
                             monthlyCompensationAoa: d.monthlyCompensationAoa ?? 0,
+                            photoUrl: d.photoUrl ?? "",
                           })
                         }
                         className="px-2.5 py-1 rounded-lg bg-slide-bg border border-white/15 hover:bg-white/10 font-semibold cursor-pointer inline-flex items-center gap-1"
@@ -5021,13 +5049,30 @@ export function AdminView({ onNavigate }: AdminViewProps) {
                 {studentsList.map((s) => (
                   <tr key={s.id} className="hover:bg-white/[0.03] text-xs">
                     <td className="p-3.5 font-bold text-white">
-                      <div>{s.fullName}</div>
-                      <div className="text-[10px] text-slide-dim font-normal">
-                        {s.enrollmentStatus === "active"
-                          ? "Matrícula Ativa"
-                          : s.enrollmentStatus === "pending_approval"
-                          ? "Aprovação Pendente"
-                          : "Suspenso"}
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-full overflow-hidden border border-white/15 bg-slide-bg shrink-0 grid place-items-center text-[11px] font-black text-white">
+                          {s.photoUrl ? (
+                            <img src={s.photoUrl} alt={s.fullName} className="w-full h-full object-cover" />
+                          ) : (
+                            s.fullName
+                              .split(/\s+/)
+                              .filter(Boolean)
+                              .slice(0, 2)
+                              .map((p) => p[0])
+                              .join("")
+                              .toUpperCase()
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate">{s.fullName}</div>
+                          <div className="text-[10px] text-slide-dim font-normal">
+                            {s.enrollmentStatus === "active"
+                              ? "Matrícula Ativa"
+                              : s.enrollmentStatus === "pending_approval"
+                              ? "Aprovação Pendente"
+                              : "Suspenso"}
+                          </div>
+                        </div>
                       </div>
                     </td>
                     <td className="p-3.5 text-slide-dim">{s.schoolName}</td>
@@ -5072,6 +5117,7 @@ export function AdminView({ onNavigate }: AdminViewProps) {
                               ),
                               guardianName: s.guardianName === "—" ? "" : s.guardianName,
                               guardianPhone: s.guardianPhone === "—" ? "" : s.guardianPhone,
+                              photoUrl: s.photoUrl ?? "",
                             })
                           }
                           className="px-2.5 py-1 rounded-lg bg-slide-bg border border-white/15 hover:bg-white/10 font-semibold cursor-pointer inline-flex items-center gap-1"
@@ -6356,6 +6402,13 @@ export function AdminView({ onNavigate }: AdminViewProps) {
               </button>
             </div>
             <form onSubmit={handleSaveStudentEdit} className="space-y-3 text-xs">
+              <PhotoAvatarPicker
+                label="Fotografia do Aluno"
+                name={editingStudent.fullName}
+                value={editingStudent.photoUrl}
+                onChange={(url) => setEditingStudent({ ...editingStudent, photoUrl: url })}
+                hint="Aparece na App dos Pais e do Motorista"
+              />
               <div>
                 <label className="text-[11px] text-slide-dim font-semibold block mb-1">Nome Completo do Aluno</label>
                 <input
@@ -6534,6 +6587,13 @@ export function AdminView({ onNavigate }: AdminViewProps) {
               </button>
             </div>
             <form onSubmit={handleCreateStudent} className="space-y-3 text-xs">
+              <PhotoAvatarPicker
+                label="Fotografia do Aluno (opcional)"
+                name={newStudentForm.fullName}
+                value={newStudentForm.photoUrl}
+                onChange={(url) => setNewStudentForm({ ...newStudentForm, photoUrl: url })}
+                hint="Aparece na App dos Pais e do Motorista"
+              />
               <input
                 required
                 value={newStudentForm.fullName}
@@ -6845,6 +6905,13 @@ export function AdminView({ onNavigate }: AdminViewProps) {
               </button>
             </div>
             <form onSubmit={handleSaveDriverEdit} className="space-y-3 text-xs">
+              <PhotoAvatarPicker
+                label="Fotografia do Motorista"
+                name={editingDriver.fullName}
+                value={editingDriver.photoUrl}
+                onChange={(url) => setEditingDriver({ ...editingDriver, photoUrl: url })}
+                hint="Aparece na App dos Pais e do Motorista"
+              />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] text-slide-dim font-semibold block mb-1">Nome Completo</label>

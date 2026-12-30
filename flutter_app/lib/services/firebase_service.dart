@@ -1057,10 +1057,15 @@ class MobusFirebaseService extends ChangeNotifier {
     required String guardianName,
     required String guardianPhone,
     String? guardianEmail,
+    String? photoUrl,
   }) async {
     final id = _nextId();
     final pin = _fourDigitPin();
     final emailTrim = guardianEmail?.trim().toLowerCase();
+    final photoTrim = photoUrl?.trim() ?? '';
+    if (photoTrim.length > 40000) {
+      throw ArgumentError('A fotografia é demasiado pesada.');
+    }
     await _db.collection('students').doc('$id').set({
       'id': id,
       'fullName': fullName.trim(),
@@ -1075,6 +1080,7 @@ class MobusFirebaseService extends ChangeNotifier {
       'guardianName': guardianName.trim(),
       'guardianPhone': guardianPhone.trim(),
       'guardianEmail': (emailTrim != null && emailTrim.isNotEmpty) ? emailTrim : null,
+      'photoUrl': photoTrim.isNotEmpty ? photoTrim : null,
       'handoverPin': pin,
       'handoverPinStatus': 'active',
       'handoverPinMasked': '••••',
@@ -1082,6 +1088,36 @@ class MobusFirebaseService extends ChangeNotifier {
       'createdAt': _nowIso(),
     });
     return pin;
+  }
+
+  Future<void> updateStudent({
+    required int studentId,
+    required String fullName,
+    required String routeCode,
+    required String stopName,
+    required String guardianName,
+    required String guardianPhone,
+    String? guardianEmail,
+    String? photoUrl,
+    bool updatePhoto = false,
+  }) async {
+    final emailTrim = guardianEmail?.trim().toLowerCase() ?? '';
+    final patch = <String, dynamic>{
+      'fullName': fullName.trim(),
+      'routeCode': routeCode.trim().toUpperCase(),
+      'stopName': stopName.trim(),
+      'guardianName': guardianName.trim(),
+      'guardianPhone': guardianPhone.trim(),
+      'guardianEmail': emailTrim.isNotEmpty ? emailTrim : null,
+    };
+    if (updatePhoto) {
+      final photoTrim = photoUrl?.trim() ?? '';
+      if (photoTrim.length > 40000) {
+        throw ArgumentError('A fotografia é demasiado pesada.');
+      }
+      patch['photoUrl'] = photoTrim.isNotEmpty ? photoTrim : null;
+    }
+    await _db.collection('students').doc('$studentId').update(patch);
   }
 
   Stream<List<SchoolModel>> schoolsStream() {
@@ -1147,8 +1183,13 @@ class MobusFirebaseService extends ChangeNotifier {
     required String licenceNumber,
     String licenceCategory = 'Pesados Profissional D',
     String licenceExpiry = '2028-12-31',
+    String? photoUrl,
   }) async {
     final id = _nextId();
+    final photoTrim = photoUrl?.trim() ?? '';
+    if (photoTrim.length > 40000) {
+      throw ArgumentError('A fotografia é demasiado pesada.');
+    }
     await _db.collection('drivers').doc('$id').set({
       'id': id,
       'fullName': fullName.trim(),
@@ -1163,8 +1204,74 @@ class MobusFirebaseService extends ChangeNotifier {
       'ratingAvg': '5.0',
       'tripsCompleted': 0,
       'monthlyCompensationAoa': 33000,
+      'photoUrl': photoTrim.isNotEmpty ? photoTrim : null,
       'createdAt': _nowIso(),
     });
+  }
+
+  Future<void> updateDriver({
+    required int driverId,
+    required String fullName,
+    required String phone,
+    required String licenceNumber,
+    required String licenceCategory,
+    required String licenceExpiry,
+    String? photoUrl,
+    bool updatePhoto = false,
+  }) async {
+    final patch = <String, dynamic>{
+      'fullName': fullName.trim(),
+      'phone': phone.trim(),
+      'licenceNumber': licenceNumber.trim(),
+      'licenceCategory': licenceCategory.trim(),
+      'licenceExpiry': licenceExpiry.trim(),
+    };
+    String? normalizedPhoto;
+    if (updatePhoto) {
+      final photoTrim = photoUrl?.trim() ?? '';
+      if (photoTrim.length > 40000) {
+        throw ArgumentError('A fotografia é demasiado pesada.');
+      }
+      normalizedPhoto = photoTrim.isNotEmpty ? photoTrim : null;
+      patch['photoUrl'] = normalizedPhoto;
+    }
+    await _db.collection('drivers').doc('$driverId').update(patch);
+
+    if (updatePhoto) {
+      try {
+        final vehSnap = await _db
+            .collection('vehicles')
+            .where('assignedDriverId', isEqualTo: driverId)
+            .limit(20)
+            .get();
+        final routeCodes = vehSnap.docs
+            .map((d) => (d.data()['routeCode'] ?? '').toString().trim().toUpperCase())
+            .where((rc) => rc.isNotEmpty)
+            .toSet();
+        for (final rc in routeCodes) {
+          final stuSnap = await _db
+              .collection('students')
+              .where('routeCode', isEqualTo: rc)
+              .limit(100)
+              .get();
+          for (final sd in stuSnap.docs) {
+            await sd.reference.update({'assignedDriverPhotoUrl': normalizedPhoto});
+          }
+        }
+        if (profile?.isStaff == true) {
+          final tripSnap = await _db
+              .collection('trips')
+              .where('driverId', isEqualTo: driverId)
+              .limit(40)
+              .get();
+          for (final td in tripSnap.docs) {
+            await td.reference.update({'driverPhotoUrl': normalizedPhoto});
+          }
+        }
+      } catch (_) {
+        // Best-effort denormalization sync
+      }
+    }
   }
 
   Future<void> updateDriverStatus({

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useAuth, ROLE_LABELS } from '@/contexts/AuthContext';
 import { AuthGatePanel } from '@/components/AuthGatePanel';
+import { PhotoAvatarPicker } from '@/components/PhotoAvatarPicker';
 import { APP_TARGET } from '@/lib/runtime-config';
 import { useTelemetrySocket } from '@/hooks/useTelemetrySocket';
 import { downloadServerCsv } from '@/lib/csv-download';
@@ -102,6 +103,7 @@ interface SchoolPortalDriverItem {
   assignedVehiclePlate: string | null;
   assignedVehicleFleetNumber: number | null;
   assignedRouteCode: string | null;
+  photoUrl?: string | null;
 }
 
 interface SchoolPortalVehicleItem {
@@ -169,6 +171,7 @@ interface SchoolPortalPayload {
     guardianName: string;
     guardianPhone: string;
     guardianEmail?: string | null;
+    photoUrl?: string | null;
   }>;
   trips: Array<{
     id: number;
@@ -247,7 +250,18 @@ export function SchoolPortalView() {
   const [guardianName, setGuardianName] = useState('');
   const [guardianPhone, setGuardianPhone] = useState('+244 9');
   const [guardianEmail, setGuardianEmail] = useState('');
+  const [studentPhotoUrl, setStudentPhotoUrl] = useState('');
   const [selectedNewStudentParentUid, setSelectedNewStudentParentUid] = useState('');
+  const [editingStudent, setEditingStudent] = useState<{
+    id: number;
+    fullName: string;
+    routeCode: string;
+    stopName: string;
+    guardianName: string;
+    guardianPhone: string;
+    guardianEmail: string;
+    photoUrl: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Create Parent Modal
@@ -286,6 +300,7 @@ export function SchoolPortalView() {
     licenceNumber: '',
     licenceExpiry: '2028-12-31',
     availabilityStatus: 'available' as 'available' | 'in_service' | 'off_duty',
+    photoUrl: '',
   });
   const [loginTargetDriver, setLoginTargetDriver] = useState<SchoolPortalDriverItem | null>(null);
   const [loginUsername, setLoginUsername] = useState('');
@@ -423,12 +438,14 @@ export function SchoolPortalView() {
           guardianName,
           guardianPhone,
           guardianEmail: guardianEmail.trim().toLowerCase() || undefined,
+          photoUrl: studentPhotoUrl.trim() || undefined,
         }),
       });
       setStudentName('');
       setGuardianName('');
       setGuardianPhone('+244 9');
       setGuardianEmail('');
+      setStudentPhotoUrl('');
       setSelectedNewStudentParentUid('');
       setStudentModalOpen(false);
       showToast(
@@ -439,6 +456,33 @@ export function SchoolPortalView() {
       await loadPortal();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Erro ao submeter aluno.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleSaveSchoolStudentEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingStudent) return;
+    setSubmitting(true);
+    try {
+      const res = await apiFetch<{ message: string }>(`/api/v1/school/students/${editingStudent.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          fullName: editingStudent.fullName.trim(),
+          routeCode: editingStudent.routeCode.trim(),
+          stopName: editingStudent.stopName.trim(),
+          guardianName: editingStudent.guardianName.trim(),
+          guardianPhone: editingStudent.guardianPhone.trim(),
+          guardianEmail: editingStudent.guardianEmail.trim().toLowerCase(),
+          photoUrl: editingStudent.photoUrl.trim(),
+        }),
+      });
+      setEditingStudent(null);
+      showToast(res.message);
+      await loadPortal();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao atualizar educando.');
     } finally {
       setSubmitting(false);
     }
@@ -601,6 +645,7 @@ export function SchoolPortalView() {
         licenceNumber: driverForm.licenceNumber.trim(),
         licenceExpiry: driverForm.licenceExpiry.trim(),
         availabilityStatus: driverForm.availabilityStatus,
+        photoUrl: driverForm.photoUrl.trim(),
       };
       const res = editingDriverId
         ? await apiFetch<{ message: string }>(`/api/v1/school/drivers/${editingDriverId}`, {
@@ -1335,7 +1380,24 @@ export function SchoolPortalView() {
                     <tbody className="divide-y divide-white/10">
                       {studentsList.map((st) => (
                         <tr key={st.id} className="hover:bg-white/[0.03]">
-                          <td className="p-3.5 font-bold text-white">{st.fullName}</td>
+                          <td className="p-3.5 font-bold text-white">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-9 h-9 rounded-full overflow-hidden border border-white/15 bg-slide-bg shrink-0 grid place-items-center text-[11px] font-black text-white">
+                                {st.photoUrl ? (
+                                  <img src={st.photoUrl} alt={st.fullName} className="w-full h-full object-cover" />
+                                ) : (
+                                  st.fullName
+                                    .split(/\s+/)
+                                    .filter(Boolean)
+                                    .slice(0, 2)
+                                    .map((p) => p[0])
+                                    .join('')
+                                    .toUpperCase()
+                                )}
+                              </div>
+                              <span className="truncate">{st.fullName}</span>
+                            </div>
+                          </td>
                           <td className="p-3.5 text-slide-dim">
                             <span className="text-slide-accent font-semibold">{st.routeCode}</span> · {st.stopName}
                           </td>
@@ -1355,18 +1417,39 @@ export function SchoolPortalView() {
                             </span>
                           </td>
                           <td className="p-3.5 text-right">
-                            <button
-                              onClick={() => {
-                                setLinkStudentTarget({ id: st.id, fullName: st.fullName });
-                                setLinkGuardianUid(st.guardianUid ?? '');
-                                setLinkGuardianName(st.guardianName === 'Por vincular' ? '' : st.guardianName);
-                                setLinkGuardianPhone(st.guardianPhone === '—' ? '+244 9' : st.guardianPhone);
-                                setLinkGuardianEmail(st.guardianEmail ?? '');
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-slide-bg border border-white/15 hover:bg-white/10 text-[11px] font-semibold cursor-pointer"
-                            >
-                              Vincular App Pai
-                            </button>
+                            <div className="inline-flex flex-wrap justify-end items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingStudent({
+                                    id: st.id,
+                                    fullName: st.fullName,
+                                    routeCode: st.routeCode,
+                                    stopName: st.stopName,
+                                    guardianName: st.guardianName === 'Por vincular' ? '' : st.guardianName,
+                                    guardianPhone: st.guardianPhone === '—' ? '+244 9' : st.guardianPhone,
+                                    guardianEmail: st.guardianEmail ?? '',
+                                    photoUrl: st.photoUrl ?? '',
+                                  })
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-slide-bg border border-white/15 hover:bg-white/10 text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                              >
+                                <Pencil className="w-3 h-3 text-emerald-300" />
+                                <span>Editar</span>
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setLinkStudentTarget({ id: st.id, fullName: st.fullName });
+                                  setLinkGuardianUid(st.guardianUid ?? '');
+                                  setLinkGuardianName(st.guardianName === 'Por vincular' ? '' : st.guardianName);
+                                  setLinkGuardianPhone(st.guardianPhone === '—' ? '+244 9' : st.guardianPhone);
+                                  setLinkGuardianEmail(st.guardianEmail ?? '');
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-slide-bg border border-white/15 hover:bg-white/10 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Vincular App Pai
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -1485,6 +1568,7 @@ export function SchoolPortalView() {
                         licenceNumber: '',
                         licenceExpiry: '2028-12-31',
                         availabilityStatus: 'available',
+                        photoUrl: '',
                       });
                       setDriverModalOpen(true);
                     }}
@@ -1519,8 +1603,25 @@ export function SchoolPortalView() {
                         schoolDriversList.map((d) => (
                           <tr key={d.id} className="hover:bg-white/[0.03]">
                             <td className="p-3.5">
-                              <div className="font-bold text-white">{d.fullName}</div>
-                              <div className="text-[11px] font-mono text-slide-dim">{d.phone}</div>
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-9 h-9 rounded-full overflow-hidden border border-white/15 bg-slide-bg shrink-0 grid place-items-center text-[11px] font-black text-white">
+                                  {d.photoUrl ? (
+                                    <img src={d.photoUrl} alt={d.fullName} className="w-full h-full object-cover" />
+                                  ) : (
+                                    d.fullName
+                                      .split(/\s+/)
+                                      .filter(Boolean)
+                                      .slice(0, 2)
+                                      .map((p) => p[0])
+                                      .join('')
+                                      .toUpperCase()
+                                  )}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="font-bold text-white truncate">{d.fullName}</div>
+                                  <div className="text-[11px] font-mono text-slide-dim">{d.phone}</div>
+                                </div>
+                              </div>
                             </td>
                             <td className="p-3.5">
                               {d.canManage ? (
@@ -1607,6 +1708,7 @@ export function SchoolPortalView() {
                                           d.availabilityStatus === 'in_service' || d.availabilityStatus === 'off_duty'
                                             ? d.availabilityStatus
                                             : 'available',
+                                        photoUrl: d.photoUrl ?? '',
                                       });
                                       setDriverModalOpen(true);
                                     }}
@@ -2241,6 +2343,13 @@ export function SchoolPortalView() {
               </button>
             </div>
             <form onSubmit={handleAddStudent} className="space-y-3 text-xs">
+              <PhotoAvatarPicker
+                label="Fotografia do Aluno (opcional)"
+                name={studentName}
+                value={studentPhotoUrl}
+                onChange={setStudentPhotoUrl}
+                hint="Aparece na App dos Pais e do Motorista"
+              />
               <input
                 required
                 value={studentName}
@@ -2325,6 +2434,91 @@ export function SchoolPortalView() {
                 <Plus className="w-4 h-4" />
                 <span>{submitting ? 'A guardar...' : 'Submeter Aluno & Gerar PIN'}</span>
               </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Edit Student */}
+      {editingStudent && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-slide-paper-ink border border-white/15 p-6 space-y-4">
+            <div className="flex justify-between items-center">
+              <h3 className="text-base font-black">Editar Dados do Educando</h3>
+              <button
+                type="button"
+                onClick={() => setEditingStudent(null)}
+                className="p-1.5 rounded-full bg-slide-surface text-slide-dim cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveSchoolStudentEdit} className="space-y-3 text-xs">
+              <PhotoAvatarPicker
+                label="Fotografia do Aluno"
+                name={editingStudent.fullName}
+                value={editingStudent.photoUrl}
+                onChange={(url) => setEditingStudent({ ...editingStudent, photoUrl: url })}
+                hint="Aparece na App dos Pais e do Motorista"
+              />
+              <input
+                required
+                value={editingStudent.fullName}
+                onChange={(e) => setEditingStudent({ ...editingStudent, fullName: e.target.value })}
+                placeholder="Nome completo do aluno"
+                className="w-full rounded-xl bg-slide-bg border border-white/15 px-3 py-2.5 text-white outline-none"
+              />
+              <div className="grid grid-cols-2 gap-2.5">
+                <input
+                  required
+                  value={editingStudent.routeCode}
+                  onChange={(e) => setEditingStudent({ ...editingStudent, routeCode: e.target.value })}
+                  placeholder="Rota (ex: ROTA-A)"
+                  className="rounded-xl bg-slide-bg border border-white/15 px-3 py-2.5 text-white font-mono outline-none"
+                />
+                <input
+                  required
+                  value={editingStudent.stopName}
+                  onChange={(e) => setEditingStudent({ ...editingStudent, stopName: e.target.value })}
+                  placeholder="Paragem"
+                  className="rounded-xl bg-slide-bg border border-white/15 px-3 py-2.5 text-white outline-none"
+                />
+              </div>
+              <input
+                value={editingStudent.guardianName}
+                onChange={(e) => setEditingStudent({ ...editingStudent, guardianName: e.target.value })}
+                placeholder="Nome do Encarregado(a)"
+                className="w-full rounded-xl bg-slide-bg border border-white/15 px-3 py-2.5 text-white outline-none"
+              />
+              <input
+                value={editingStudent.guardianPhone}
+                onChange={(e) => setEditingStudent({ ...editingStudent, guardianPhone: e.target.value })}
+                placeholder="Telefone (+244 9xx xxx xxx)"
+                className="w-full rounded-xl bg-slide-bg border border-white/15 px-3 py-2.5 text-white font-mono outline-none"
+              />
+              <input
+                type="email"
+                value={editingStudent.guardianEmail}
+                onChange={(e) => setEditingStudent({ ...editingStudent, guardianEmail: e.target.value })}
+                placeholder="E-mail do Encarregado (opcional)"
+                className="w-full rounded-xl bg-slide-bg border border-white/15 px-3 py-2.5 text-white outline-none"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex-1 rounded-xl bg-slide-ok text-white py-2.5 font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {submitting ? 'A guardar...' : 'Guardar Alterações'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingStudent(null)}
+                  className="rounded-xl bg-slide-surface px-4 py-2.5 font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
             </form>
           </div>
         </div>
@@ -2511,6 +2705,13 @@ export function SchoolPortalView() {
               </button>
             </div>
             <form onSubmit={handleSaveSchoolDriver} className="space-y-3 text-xs">
+              <PhotoAvatarPicker
+                label="Fotografia do Motorista (opcional)"
+                name={driverForm.fullName}
+                value={driverForm.photoUrl}
+                onChange={(url) => setDriverForm({ ...driverForm, photoUrl: url })}
+                hint="Aparece na App dos Pais e do Motorista"
+              />
               <input
                 required
                 value={driverForm.fullName}
